@@ -171,6 +171,7 @@ jobs:
           write_boot;
           EOF
 
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
           cd anykernel
           zip -r9 "$GITHUB_WORKSPACE/artifacts/AnyKernel3-earth-${GITHUB_RUN_NUMBER}.zip" * \
             -x '*placeholder'
