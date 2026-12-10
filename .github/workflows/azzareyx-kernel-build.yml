@@ -34,6 +34,12 @@ jobs:
           curl -LSs "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android11-qpr3-release/clang-r383902b.tar.gz" | tar -xzf -
           echo "$HOME/toolchains/clang-r383902b/bin" >> "$GITHUB_PATH"
 
+      - name: Verify kernel source
+        run: |
+          pwd
+          ls -la
+          test -f Makefile && echo "Kernel Makefile found"
+
       - name: Build kernel (earth_defconfig)
         env:
           ARCH: arm64
@@ -42,7 +48,7 @@ jobs:
           KBUILD_BUILD_HOST: github-actions
         run: |
           export PATH="$HOME/toolchains/clang-r383902b/bin:$PATH"
-          make O=out mrproper
+          mkdir -p out
           make O=out ARCH=arm64 earth_defconfig
           make -j"$(nproc --all)" O=out \
             ARCH=arm64 \
