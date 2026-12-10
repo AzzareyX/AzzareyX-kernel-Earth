@@ -1,7 +1,8 @@
 name: Build Kernel - Redmi 12C (earth)
 
 # Workflow standalone: tidak perlu fork repo kernel.
-# Saat dijalankan, source kernel di-clone otomatis dari URL di input.
+# Source kernel di-clone otomatis, lalu hasil build dibungkus
+# menjadi zip flashable AnyKernel3.
 # Hanya build di GitHub Actions, tidak ada build di lokal.
 
 on:
@@ -29,6 +30,10 @@ on:
         required: true
       build_modules:
         description: "Build kernel modules juga"
+        type: boolean
+        default: true
+      make_anykernel:
+        description: "Bungkus jadi zip flashable AnyKernel3"
         type: boolean
         default: true
 
@@ -123,6 +128,52 @@ jobs:
           cd "$SRC_DIR"
           make O=out ARCH=arm64 INSTALL_MOD_PATH="$PWD/modules_out" modules_install
           rm -f modules_out/lib/modules/*/source modules_out/lib/modules/*/build
+
+      - name: Build AnyKernel3 flashable zip
+        if: inputs.make_anykernel
+        run: |
+          KERNEL_IMG="$SRC_DIR/out/arch/arm64/boot/Image.gz-dtb"
+          if [ ! -f "$KERNEL_IMG" ]; then
+            echo "::error::Image.gz-dtb tidak ditemukan. Pastikan make_target = Image.gz-dtb."
+            exit 1
+          fi
+
+          git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git anykernel
+          rm -rf anykernel/.git anykernel/README.md
+
+          cp "$KERNEL_IMG" anykernel/Image.gz-dtb
+
+          cat > anykernel/anykernel.sh <<'EOF'
+          ### AnyKernel3 Ramdisk Mod Script
+          ## Redmi 12C (earth)
+
+          properties() { '
+          kernel.string=LineageOS 24.0 Kernel for Redmi 12C (earth)
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=earth
+          supported.versions=
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; }
+
+          BLOCK=boot;
+          IS_SLOT_DEVICE=auto;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          . tools/ak3-core.sh;
+
+          dump_boot;
+          write_boot;
+          EOF
+
+          cd anykernel
+          zip -r9 "$GITHUB_WORKSPACE/artifacts/AnyKernel3-earth-${GITHUB_RUN_NUMBER}.zip" * \
+            -x '*placeholder'
 
       - name: Collect artifacts
         if: always()
