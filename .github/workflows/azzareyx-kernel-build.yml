@@ -1,0 +1,126 @@
+name: Build Redmi 12C (earth) Kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ lineage-24.0 ]
+  pull_request:
+    branches: [ lineage-24.0 ]
+
+jobs:
+  build:
+    name: Build & package flashable kernel
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex git \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            libelf-dev libncurses5-dev libssl-dev \
+            lz4 make python3 dwarves rsync xz-utils zip ca-certificates
+
+      - name: Download AOSP Clang r383902b (recommended by kernel)
+        run: |
+          mkdir -p "$HOME/toolchains/clang-r383902b"
+          cd "$HOME/toolchains/clang-r383902b"
+          curl -LSs "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android11-qpr3-release/clang-r383902b.tar.gz" | tar -xzf -
+          echo "$HOME/toolchains/clang-r383902b/bin" >> "$GITHUB_PATH"
+
+      - name: Build kernel (earth_defconfig)
+        env:
+          ARCH: arm64
+          SUBARCH: arm64
+          KBUILD_BUILD_USER: github-actions
+          KBUILD_BUILD_HOST: github-actions
+        run: |
+          export PATH="$HOME/toolchains/clang-r383902b/bin:$PATH"
+          make O=out mrproper
+          make O=out ARCH=arm64 earth_defconfig
+          make -j"$(nproc --all)" O=out \
+            ARCH=arm64 \
+            CC=clang \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+      - name: Package flashable AnyKernel3 zip
+        run: |
+          set -euo pipefail
+
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/.github
+
+          # Konfigurasi AnyKernel3 untuk Redmi 12C / POCO C55 (earth/aether)
+          sed -i 's/^kernel.string=.*/kernel.string=LineageOS-24.0 earth kernel (GitHub Actions)/' AnyKernel3/anykernel.sh
+          sed -i 's/^do.devicecheck=.*/do.devicecheck=1/' AnyKernel3/anykernel.sh
+          sed -i 's/^do.modules=.*/do.modules=0/' AnyKernel3/anykernel.sh
+          sed -i 's/^do.systemless=.*/do.systemless=0/' AnyKernel3/anykernel.sh
+          sed -i 's/^do.cleanup=.*/do.cleanup=1/' AnyKernel3/anykernel.sh
+          sed -i 's/^do.cleanuponabort=.*/do.cleanuponabort=0/' AnyKernel3/anykernel.sh
+          sed -i 's|^block=.*|block=/dev/block/by-name/boot;|' AnyKernel3/anykernel.sh
+          sed -i 's/^is_slot_device=.*/is_slot_device=auto;|' AnyKernel3/anykernel.sh
+          sed -i 's/^supported.versions=.*/supported.versions=/' AnyKernel3/anykernel.sh
+          sed -i 's/^supported.patchlevels=.*/supported.patchlevels=/' AnyKernel3/anykernel.sh
+          sed -i 's/^device.name1=.*/device.name1=earth/' AnyKernel3/anykernel.sh
+          sed -i 's/^device.name2=.*/device.name2=aether/' AnyKernel3/anykernel.sh
+          sed -i 's/^device.name3=.*/device.name3=22120RN86G/' AnyKernel3/anykernel.sh
+          sed -i 's/^device.name4=.*/device.name4=22120RN86C/' AnyKernel3/anykernel.sh
+          sed -i 's/^device.name5=.*/device.name5=22126RN91Y/' AnyKernel3/anykernel.sh
+
+          # Salin hasil build kernel (tanpa mengubah source)
+          KERNEL_IMAGE=""
+          for img in \
+            out/arch/arm64/boot/Image.gz-dtb \
+            out/arch/arm64/boot/Image.gz \
+            out/arch/arm64/boot/Image; do
+            if [ -f "$img" ]; then
+              KERNEL_IMAGE="$img"
+              break
+            fi
+          done
+
+          if [ -z "$KERNEL_IMAGE" ]; then
+            echo "ERROR: Kernel image tidak ditemukan di out/arch/arm64/boot/"
+            ls -lah out/arch/arm64/boot/ || true
+            exit 1
+          fi
+
+          cp "$KERNEL_IMAGE" AnyKernel3/
+          echo "Kernel image: $KERNEL_IMAGE"
+
+          # Sertakan dtbo.img jika dihasilkan
+          if [ -f out/arch/arm64/boot/dtbo.img ]; then
+            cp out/arch/arm64/boot/dtbo.img AnyKernel3/
+          fi
+
+          cd AnyKernel3
+          ZIP_NAME="kernel-earth-lineage24.0-$(date -u +%Y%m%d)-flashable.zip"
+          zip -r9 "../$ZIP_NAME" ./*
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+
+      - name: Upload flashable zip (artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: ${{ env.ZIP_NAME }}
+          if-no-files-found: error
+
+      - name: Upload raw boot images (artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-build-outputs
+          if-no-files-found: warn
+          path: |
+            out/arch/arm64/boot/Image*
+            out/arch/arm64/boot/dtbo*
+            out/.config
