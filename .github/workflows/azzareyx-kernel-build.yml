@@ -1,132 +1,165 @@
-name: Build Redmi 12C (earth) Kernel
+name: Build Kernel - Redmi 12C (earth)
+
+# Workflow standalone: tidak perlu fork repo kernel.
+# Saat dijalankan, source kernel di-clone otomatis dari URL di input.
+# Hanya build di GitHub Actions, tidak ada build di lokal.
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ lineage-24.0 ]
-  pull_request:
-    branches: [ lineage-24.0 ]
+    inputs:
+      kernel_repo:
+        description: "URL repo kernel"
+        type: string
+        default: "https://github.com/LineageOS/android_kernel_xiaomi_earth"
+        required: true
+      kernel_branch:
+        description: "Branch atau tag kernel"
+        type: string
+        default: "lineage-24.0"
+        required: true
+      defconfig:
+        description: "Defconfig yang dipakai"
+        type: string
+        default: earth_defconfig
+        required: true
+      make_target:
+        description: "Target image kernel"
+        type: string
+        default: Image.gz-dtb
+        required: true
+      build_modules:
+        description: "Build kernel modules juga"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-earth-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARCH: arm64
+  SUBARCH: arm64
+  CROSS_COMPILE: aarch64-linux-gnu-
+  LLVM: 1
+  LLVM_IAS: 1
+  LC_ALL: C
+  SRC_DIR: kernel-src
+  KERNEL_REPO: ${{ github.event.inputs.kernel_repo || 'https://github.com/LineageOS/android_kernel_xiaomi_earth' }}
+  KERNEL_BRANCH: ${{ github.event.inputs.kernel_branch || 'lineage-24.0' }}
+  DEFCONFIG: ${{ github.event.inputs.defconfig || 'earth_defconfig' }}
+  MAKE_TARGET: ${{ github.event.inputs.make_target || 'Image.gz-dtb' }}
+  KBUILD_BUILD_USER: github-actions
+  KBUILD_BUILD_HOST: github-actions
 
 jobs:
   build:
-    name: Build & package flashable kernel
+    name: Build kernel earth
+    # 22.04 dipakai karena menyediakan Clang 12, paling dekat dengan
+    # clang-r383902 yang dipakai build.config.mtk.aarch64 LineageOS.
     runs-on: ubuntu-22.04
+    timeout-minutes: 360
 
     steps:
-      - name: Checkout kernel source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+      - name: Clone kernel source
+        run: |
+          git clone --depth 1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" "$SRC_DIR"
+          git -C "$SRC_DIR" log -1 --oneline
+
+      - name: Free disk space
+        # Build LTO + CFI + debug info bisa puluhan GB.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get clean
+          df -h /
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache curl flex git \
-            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
-            libelf-dev libncurses5-dev libssl-dev \
-            lz4 make python3 dwarves rsync xz-utils zip ca-certificates
+            bc bison build-essential curl flex git kmod libelf-dev libssl-dev \
+            openssl perl python3 python-is-python3 rsync unzip zip \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            clang-12 lld-12 llvm-12
+          sudo apt-get clean
 
-      - name: Download AOSP Clang r383902b (recommended by kernel)
+      - name: Set up LLVM 12 toolchain
         run: |
-          mkdir -p "$HOME/toolchains/clang-r383902b"
-          cd "$HOME/toolchains/clang-r383902b"
-          curl -LSs "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android11-qpr3-release/clang-r383902b.tar.gz" | tar -xzf -
-          echo "$HOME/toolchains/clang-r383902b/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/toolchain/bin"
+          for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
+                      llvm-objdump llvm-readelf llvm-size llvm-strip; do
+            bin="$(command -v "${tool}-12" || true)"
+            if [ -n "$bin" ]; then
+              ln -sf "$bin" "$HOME/toolchain/bin/$tool"
+            fi
+          done
+          echo "$HOME/toolchain/bin" >> "$GITHUB_PATH"
+          "$HOME/toolchain/bin/clang" --version
+          "$HOME/toolchain/bin/ld.lld" --version
 
-      - name: Verify kernel source
+      - name: Configure kernel
         run: |
-          pwd
-          ls -la
-          test -f Makefile && echo "Kernel Makefile found"
+          cd "$SRC_DIR"
+          make O=out ARCH=arm64 "$DEFCONFIG"
+          make O=out ARCH=arm64 olddefconfig
 
-      - name: Build kernel (earth_defconfig)
-        env:
-          ARCH: arm64
-          SUBARCH: arm64
-          KBUILD_BUILD_USER: github-actions
-          KBUILD_BUILD_HOST: github-actions
+      - name: Build kernel image
         run: |
-          export PATH="$HOME/toolchains/clang-r383902b/bin:$PATH"
-          mkdir -p out
-          make O=out ARCH=arm64 earth_defconfig
-          make -j"$(nproc --all)" O=out \
-            ARCH=arm64 \
-            CC=clang \
-            LLVM=1 \
-            LLVM_IAS=1 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          cd "$SRC_DIR"
+          make O=out ARCH=arm64 -j"$(nproc)" "$MAKE_TARGET" 2>&1 | tee build.log
 
-      - name: Package flashable AnyKernel3 zip
+      - name: Build kernel modules
+        if: inputs.build_modules
         run: |
-          set -euo pipefail
+          cd "$SRC_DIR"
+          make O=out ARCH=arm64 -j"$(nproc)" modules 2>&1 | tee -a build.log
 
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          rm -rf AnyKernel3/.git AnyKernel3/.github
+      - name: Stage kernel modules
+        if: inputs.build_modules
+        run: |
+          cd "$SRC_DIR"
+          make O=out ARCH=arm64 INSTALL_MOD_PATH="$PWD/modules_out" modules_install
+          rm -f modules_out/lib/modules/*/source modules_out/lib/modules/*/build
 
-          # Konfigurasi AnyKernel3 untuk Redmi 12C / POCO C55 (earth/aether)
-          sed -i 's/^kernel.string=.*/kernel.string=LineageOS-24.0 earth kernel (GitHub Actions)/' AnyKernel3/anykernel.sh
-          sed -i 's/^do.devicecheck=.*/do.devicecheck=1/' AnyKernel3/anykernel.sh
-          sed -i 's/^do.modules=.*/do.modules=0/' AnyKernel3/anykernel.sh
-          sed -i 's/^do.systemless=.*/do.systemless=0/' AnyKernel3/anykernel.sh
-          sed -i 's/^do.cleanup=.*/do.cleanup=1/' AnyKernel3/anykernel.sh
-          sed -i 's/^do.cleanuponabort=.*/do.cleanuponabort=0/' AnyKernel3/anykernel.sh
-          sed -i 's|^block=.*|block=/dev/block/by-name/boot;|' AnyKernel3/anykernel.sh
-          sed -i 's/^is_slot_device=.*/is_slot_device=auto;|' AnyKernel3/anykernel.sh
-          sed -i 's/^supported.versions=.*/supported.versions=/' AnyKernel3/anykernel.sh
-          sed -i 's/^supported.patchlevels=.*/supported.patchlevels=/' AnyKernel3/anykernel.sh
-          sed -i 's/^device.name1=.*/device.name1=earth/' AnyKernel3/anykernel.sh
-          sed -i 's/^device.name2=.*/device.name2=aether/' AnyKernel3/anykernel.sh
-          sed -i 's/^device.name3=.*/device.name3=22120RN86G/' AnyKernel3/anykernel.sh
-          sed -i 's/^device.name4=.*/device.name4=22120RN86C/' AnyKernel3/anykernel.sh
-          sed -i 's/^device.name5=.*/device.name5=22126RN91Y/' AnyKernel3/anykernel.sh
+      - name: Collect artifacts
+        if: always()
+        run: |
+          mkdir -p artifacts
 
-          # Salin hasil build kernel (tanpa mengubah source)
-          KERNEL_IMAGE=""
-          for img in \
-            out/arch/arm64/boot/Image.gz-dtb \
-            out/arch/arm64/boot/Image.gz \
-            out/arch/arm64/boot/Image; do
-            if [ -f "$img" ]; then
-              KERNEL_IMAGE="$img"
-              break
+          for f in Image.gz-dtb Image.gz Image; do
+            if [ -f "$SRC_DIR/out/arch/arm64/boot/$f" ]; then
+              cp "$SRC_DIR/out/arch/arm64/boot/$f" artifacts/
             fi
           done
 
-          if [ -z "$KERNEL_IMAGE" ]; then
-            echo "ERROR: Kernel image tidak ditemukan di out/arch/arm64/boot/"
-            ls -lah out/arch/arm64/boot/ || true
-            exit 1
+          if [ -f "$SRC_DIR/out/System.map" ]; then cp "$SRC_DIR/out/System.map" artifacts/; fi
+          if [ -f "$SRC_DIR/out/.config" ]; then cp "$SRC_DIR/out/.config" artifacts/config.txt; fi
+          if [ -f "$SRC_DIR/build.log" ]; then cp "$SRC_DIR/build.log" artifacts/; fi
+
+          if [ -d "$SRC_DIR/modules_out/lib/modules" ]; then
+            (cd "$SRC_DIR/modules_out" && zip -r "$GITHUB_WORKSPACE/artifacts/modules.zip" lib)
           fi
 
-          cp "$KERNEL_IMAGE" AnyKernel3/
-          echo "Kernel image: $KERNEL_IMAGE"
+          {
+            echo "Kernel repo   : $KERNEL_REPO"
+            echo "Kernel branch : $KERNEL_BRANCH"
+            echo "Kernel commit : $(git -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+            echo "Defconfig     : $DEFCONFIG"
+            echo "Target        : $MAKE_TARGET"
+            echo "Clang         : $(clang --version 2>/dev/null | head -n1 || echo unknown)"
+            echo "Date          : $(date -u)"
+          } > artifacts/build-info.txt
 
-          # Sertakan dtbo.img jika dihasilkan
-          if [ -f out/arch/arm64/boot/dtbo.img ]; then
-            cp out/arch/arm64/boot/dtbo.img AnyKernel3/
-          fi
+          ls -lah artifacts
 
-          cd AnyKernel3
-          ZIP_NAME="kernel-earth-lineage24.0-$(date -u +%Y%m%d)-flashable.zip"
-          zip -r9 "../$ZIP_NAME" ./*
-          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
-
-      - name: Upload flashable zip (artifact)
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.ZIP_NAME }}
-          path: ${{ env.ZIP_NAME }}
-          if-no-files-found: error
-
-      - name: Upload raw boot images (artifact)
+      - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-build-outputs
+          name: kernel-earth-${{ github.run_number }}-${{ github.run_attempt }}
+          path: artifacts/
           if-no-files-found: warn
-          path: |
-            out/arch/arm64/boot/Image*
-            out/arch/arm64/boot/dtbo*
-            out/.config
+          retention-days: 30
