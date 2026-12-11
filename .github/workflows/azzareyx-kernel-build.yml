@@ -1,16 +1,20 @@
-name: Build Kernel Earth (Redmi 12C)
+name: Build Kernel Earth + FinaSU (Redmi 12C)
 
 on:
   workflow_dispatch:
     inputs:
       kernel_repository:
-        description: "owner/repo source kernel"
+        description: "owner/repo atau URL source kernel"
         required: false
         default: "LineageOS/android_kernel_xiaomi_earth"
       kernel_ref:
-        description: "Branch/tag/commit yang di-build"
+        description: "Branch/tag/commit kernel yang di-build"
         required: false
         default: "lineage-23.2"
+      finasu_ref:
+        description: "Tag release FinaSU (harus cocok dengan signature manager)"
+        required: false
+        default: "v2.0.2"
   push:
     tags:
       - "v*"
@@ -19,27 +23,51 @@ permissions:
   contents: read
 
 concurrency:
-  group: kernel-earth-${{ github.ref }}
+  group: kernel-earth-finasu-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build kernel + zip AnyKernel3
+    name: Build kernel + FinaSU + zip AnyKernel3
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
+    env:
+      FINASU_REF: ${{ inputs.finasu_ref || 'v2.0.2' }}
+      # Sertifikat signing APK manager FinaSU v2.0.2 (CN=FolkSU).
+      # Kernel hanya mengenali manager dengan size/hash ini.
+      KSU_EXPECTED_SIZE: "0x02cc"
+      KSU_EXPECTED_HASH: "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
+
     steps:
+      - name: Tentukan source
+        id: src
+        env:
+          KERNEL_REPOSITORY_INPUT: ${{ inputs.kernel_repository }}
+          KERNEL_REF_INPUT: ${{ inputs.kernel_ref }}
+        run: |
+          REPO="${KERNEL_REPOSITORY_INPUT:-LineageOS/android_kernel_xiaomi_earth}"
+          REF="${KERNEL_REF_INPUT:-lineage-23.2}"
+          REPO="${REPO#https://github.com/}"
+          REPO="${REPO#http://github.com/}"
+          REPO="${REPO#github.com/}"
+          REPO="${REPO#git@github.com:}"
+          REPO="${REPO%.git}"
+          REPO="${REPO%/}"
+          echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
+          echo "ref=${REF}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout source kernel
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.kernel_repository || 'LineageOS/android_kernel_xiaomi_earth' }}
-          ref: ${{ inputs.kernel_ref || 'lineage-23.2' }}
+          repository: ${{ steps.src.outputs.repo }}
+          ref: ${{ steps.src.outputs.ref }}
           fetch-depth: 1
 
       - name: Cek source kernel
         run: |
           if [ ! -f Makefile ] || [ ! -d arch/arm64 ]; then
-            echo "::error::Bukan source kernel. Periksa input kernel_repository (owner/repo) dan kernel_ref."
+            echo "::error::Bukan source kernel. Periksa input kernel_repository dan kernel_ref."
             exit 1
           fi
           if [ ! -f arch/arm64/configs/earth_defconfig ]; then
@@ -56,8 +84,21 @@ jobs:
             clang-17 lld-17 llvm-17 gcc-aarch64-linux-gnu \
             make zip unzip python3 cpio rsync
 
+      - name: Integrasi FinaSU ke source kernel
+        run: |
+          git clone https://github.com/LyraVoid/FinaSU.git FinaSU
+          git -C FinaSU checkout "$FINASU_REF"
+
+          sh ./FinaSU/kernel/setup.sh --dir "$PWD/FinaSU"
+
+          test -L drivers/kernelsu
+          grep -q "kernelsu" drivers/Makefile
+          grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig
+          echo "FinaSU $FINASU_REF terpasang di drivers/kernelsu"
+
       - name: Build kernel
         run: |
+          set -o pipefail
           export PATH="/usr/lib/llvm-17/bin:$PATH"
 
           MAKE_ARGS=(
@@ -80,17 +121,60 @@ jobs:
           )
 
           make "${MAKE_ARGS[@]}" earth_defconfig
-          make "${MAKE_ARGS[@]}" Image.gz-dtb
+
+          # kernel 4.19 tidak punya scripts/config, jadi edit .config langsung
+          for opt in KSU KPROBES KALLSYMS KALLSYMS_ALL DEBUG_KERNEL EXT4_FS \
+                     OVERLAY_FS TMPFS TMPFS_XATTR KSU_HOOK_TRACEPOINT; do
+            sed -i "/^CONFIG_${opt}=/d; /^# CONFIG_${opt} is not set/d" out/.config
+            echo "CONFIG_${opt}=y" >> out/.config
+          done
+
+          make "${MAKE_ARGS[@]}" olddefconfig
+
+          for opt in KSU KPROBES KALLSYMS_ALL EXT4_FS OVERLAY_FS TMPFS_XATTR KSU_HOOK_TRACEPOINT; do
+            if ! grep -q "^CONFIG_${opt}=y" out/.config; then
+              echo "::error::CONFIG_${opt} tidak aktif di out/.config"
+              exit 1
+            fi
+          done
+          grep -E "CONFIG_(KSU|KPROBES|KALLSYMS_ALL|EXT4_FS|OVERLAY_FS|THREAD_INFO_IN_TASK)=" out/.config || true
+
+          # FinaSU preinit runner butuh UAPI headers di out/usr/include.
+          make "${MAKE_ARGS[@]}" INSTALL_HDR_PATH="$PWD/out/usr" headers_install
+          test -f out/usr/include/linux/unistd.h
+
+          make "${MAKE_ARGS[@]}" \
+            KSU_REQUIRE_PREINIT=1 \
+            KSU_EXPECTED_SIZE="${KSU_EXPECTED_SIZE}" \
+            KSU_EXPECTED_HASH="${KSU_EXPECTED_HASH}" \
+            Image.gz-dtb 2>&1 | tee kernel-build.log
 
           test -f out/arch/arm64/boot/Image.gz-dtb
+          test -f out/vmlinux
+          grep -q "KernelSU Manager signature size: ${KSU_EXPECTED_SIZE}" kernel-build.log
+          grep -q "KernelSU Manager signature hash: ${KSU_EXPECTED_HASH}" kernel-build.log
+          if ! llvm-nm out/vmlinux | grep -qE " (ksu_|kernelsu_)"; then
+            echo "::warning::Simbol ksu tidak terdeteksi di vmlinux, cek hasil boot di device"
+          fi
           ls -lh out/arch/arm64/boot/Image.gz-dtb
+
+      - name: Unduh manager FinaSU
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASSET_URL="$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/LyraVoid/FinaSU/releases/tags/${FINASU_REF}" \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith('-release.apk')))")"
+          curl -fsSL -o "FinaSU-manager-${FINASU_REF}.apk" "$ASSET_URL"
+          ls -lh FinaSU-manager-*.apk
 
       - name: Set nama artifact
         id: vars
         run: |
           SHORT_SHA="$(git rev-parse --short HEAD)"
           KERNEL_VER="$(make -s kernelversion 2>/dev/null || echo unknown)"
-          echo "zip_name=earth-${KERNEL_VER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=earth-finasu-${KERNEL_VER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "kernel_version=${KERNEL_VER}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
@@ -106,7 +190,7 @@ jobs:
           ### AnyKernel setup
           # global properties
           properties() { '
-          kernel.string=Earth Kernel (LineageOS 23.2)
+          kernel.string=Earth Kernel + FinaSU (LineageOS 23.2)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -156,21 +240,26 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-earth-${{ steps.vars.outputs.zip_name }}
-          path: kernel-earth-*.zip
+          name: kernel-earth-finasu-${{ steps.vars.outputs.zip_name }}
+          path: |
+            kernel-earth-*.zip
+            FinaSU-manager-*.apk
           if-no-files-found: error
           retention-days: 30
 
       - name: Ringkasan
         run: |
           {
-            echo "## Kernel Earth berhasil di-build"
+            echo "## Kernel Earth + FinaSU berhasil di-build"
             echo ""
             echo "| Item | Nilai |"
             echo "|------|-------|"
             echo "| Kernel | \`${{ steps.vars.outputs.kernel_version }}\` |"
-            echo "| Commit | \`${{ steps.vars.outputs.short_sha }}\` |"
-            echo "| Artifact | \`kernel-earth-${{ steps.vars.outputs.zip_name }}\` |"
+            echo "| Commit kernel | \`${{ steps.vars.outputs.short_sha }}\` |"
+            echo "| FinaSU | \`${FINASU_REF}\` |"
+            echo "| Artifact | \`kernel-earth-finasu-${{ steps.vars.outputs.zip_name }}\` |"
             echo ""
-            echo "Zip flashable lewat recovery (AnyKernel3, device: earth, boot A/B)."
+            echo "Zip flashable lewat recovery (AnyKernel3, device: earth, boot A/B) + APK manager FinaSU."
+            echo ""
+            echo "SUSFS tidak tersedia: patch SUSFS untuk kernel 4.19 masih v1.5.5, FinaSU butuh v2.3+."
           } >> "$GITHUB_STEP_SUMMARY"
