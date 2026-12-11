@@ -40,6 +40,12 @@ jobs:
       KSU_EXPECTED_HASH: "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
 
     steps:
+      - name: Checkout workflow files
+        uses: actions/checkout@v4
+
+      - name: Simpan patch kompatibilitas
+        run: cp patches/finasu-4.19.patch /tmp/finasu-4.19.patch
+
       - name: Tentukan source
         id: src
         env:
@@ -86,8 +92,25 @@ jobs:
 
       - name: Integrasi FinaSU ke source kernel
         run: |
+          KVER="$(make -s kernelversion)"
+          case "$KVER" in
+            4.19.*) ;;
+            *)
+              echo "::error::Patch FinaSU ini hanya untuk kernel 4.19 (dapat $KVER)"
+              exit 1
+              ;;
+          esac
+          if [ "$FINASU_REF" != "v2.0.2" ]; then
+            echo "::warning::Signature manager di-bake untuk FinaSU v2.0.2; sesuaikan KSU_EXPECTED_SIZE/HASH untuk $FINASU_REF"
+          fi
+
           git clone https://github.com/LyraVoid/FinaSU.git FinaSU
           git -C FinaSU checkout "$FINASU_REF"
+
+          # Patch kompatibilitas Linux 4.19 (SELinux policy lama, seccomp,
+          # mount, task_work, nofault, fsnotify, dll). Dibuat untuk v2.0.2.
+          git -C FinaSU apply --check /tmp/finasu-4.19.patch
+          git -C FinaSU apply /tmp/finasu-4.19.patch
 
           sh ./FinaSU/kernel/setup.sh --dir "$PWD/FinaSU"
 
@@ -273,4 +296,5 @@ jobs:
             echo "Zip flashable lewat recovery (AnyKernel3, device: earth, boot A/B) + APK manager FinaSU."
             echo ""
             echo "SUSFS tidak tersedia: patch SUSFS untuk kernel 4.19 masih v1.5.5, FinaSU butuh v2.3+."
+            echo "SELinux-hide FinaSU dinonaktifkan pada kernel 4.19; fitur root/modul/Zygisk/Sui tetap aktif."
           } >> "$GITHUB_STEP_SUMMARY"
