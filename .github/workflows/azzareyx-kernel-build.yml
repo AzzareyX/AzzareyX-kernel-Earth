@@ -1,41 +1,19 @@
-name: Build Kernel - Redmi 12C (earth)
-
-# Workflow standalone: tidak perlu fork repo kernel.
-# Source kernel di-clone otomatis, lalu hasil build dibungkus
-# menjadi zip flashable AnyKernel3.
-# Hanya build di GitHub Actions, tidak ada build di lokal.
+name: Build Kernel Earth (Redmi 12C)
 
 on:
   workflow_dispatch:
     inputs:
-      kernel_repo:
-        description: "URL repo kernel"
-        type: string
-        default: "https://github.com/LineageOS/android_kernel_xiaomi_earth"
-        required: true
-      kernel_branch:
-        description: "Branch atau tag kernel"
-        type: string
-        default: "lineage-24.0"
-        required: true
-      defconfig:
-        description: "Defconfig yang dipakai"
-        type: string
-        default: earth_defconfig
-        required: true
-      make_target:
-        description: "Target image kernel"
-        type: string
-        default: Image.gz-dtb
-        required: true
-      build_modules:
-        description: "Build kernel modules juga"
-        type: boolean
-        default: true
-      make_anykernel:
-        description: "Bungkus jadi zip flashable AnyKernel3"
-        type: boolean
-        default: true
+      kernel_repository:
+        description: "owner/repo source kernel"
+        required: false
+        default: "LineageOS/android_kernel_xiaomi_earth"
+      kernel_ref:
+        description: "Branch/tag/commit yang di-build"
+        required: false
+        default: "lineage-23.2"
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: read
@@ -44,174 +22,155 @@ concurrency:
   group: kernel-earth-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  ARCH: arm64
-  SUBARCH: arm64
-  CROSS_COMPILE: aarch64-linux-gnu-
-  LLVM: 1
-  LLVM_IAS: 1
-  LC_ALL: C
-  SRC_DIR: kernel-src
-  KERNEL_REPO: ${{ github.event.inputs.kernel_repo || 'https://github.com/LineageOS/android_kernel_xiaomi_earth' }}
-  KERNEL_BRANCH: ${{ github.event.inputs.kernel_branch || 'lineage-24.0' }}
-  DEFCONFIG: ${{ github.event.inputs.defconfig || 'earth_defconfig' }}
-  MAKE_TARGET: ${{ github.event.inputs.make_target || 'Image.gz-dtb' }}
-  KBUILD_BUILD_USER: github-actions
-  KBUILD_BUILD_HOST: github-actions
-
 jobs:
   build:
-    name: Build kernel earth
-    # 22.04 dipakai karena menyediakan Clang 12, paling dekat dengan
-    # clang-r383902 yang dipakai build.config.mtk.aarch64 LineageOS.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 360
+    name: Build kernel + zip AnyKernel3
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
 
     steps:
-      - name: Clone kernel source
-        run: |
-          git clone --depth 1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" "$SRC_DIR"
-          git -C "$SRC_DIR" log -1 --oneline
+      - name: Checkout source kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.kernel_repository || 'LineageOS/android_kernel_xiaomi_earth' }}
+          ref: ${{ inputs.kernel_ref || 'lineage-23.2' }}
+          fetch-depth: 1
 
-      - name: Free disk space
-        # Build LTO + CFI + debug info bisa puluhan GB.
+      - name: Cek source kernel
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          sudo apt-get clean
-          df -h /
+          if [ ! -f Makefile ] || [ ! -d arch/arm64 ]; then
+            echo "::error::Bukan source kernel. Periksa input kernel_repository (owner/repo) dan kernel_ref."
+            exit 1
+          fi
+          if [ ! -f arch/arm64/configs/earth_defconfig ]; then
+            echo "::error::arch/arm64/configs/earth_defconfig tidak ditemukan."
+            exit 1
+          fi
+          echo "Source OK: $(make -s kernelversion 2>/dev/null || echo unknown)"
 
-      - name: Install build dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential curl flex git kmod libelf-dev libssl-dev \
-            openssl perl python3 python-is-python3 rsync unzip zip \
-            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
-            clang-12 lld-12 llvm-12
-          sudo apt-get clean
+            bc bison flex libssl-dev libelf-dev \
+            clang-17 lld-17 llvm-17 gcc-aarch64-linux-gnu \
+            make zip unzip python3 cpio rsync
 
-      - name: Set up LLVM 12 toolchain
+      - name: Build kernel
         run: |
-          mkdir -p "$HOME/toolchain/bin"
-          for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
-                      llvm-objdump llvm-readelf llvm-size llvm-strip; do
-            bin="$(command -v "${tool}-12" || true)"
-            if [ -n "$bin" ]; then
-              ln -sf "$bin" "$HOME/toolchain/bin/$tool"
-            fi
-          done
-          echo "$HOME/toolchain/bin" >> "$GITHUB_PATH"
-          "$HOME/toolchain/bin/clang" --version
-          "$HOME/toolchain/bin/ld.lld" --version
+          export PATH="/usr/lib/llvm-17/bin:$PATH"
 
-      - name: Configure kernel
+          MAKE_ARGS=(
+            -j"$(nproc)"
+            O=out
+            ARCH=arm64
+            CROSS_COMPILE=aarch64-linux-gnu-
+            LLVM=1
+            LLVM_IAS=1
+            CC=clang
+            LD=ld.lld
+            AR=llvm-ar
+            NM=llvm-nm
+            OBJCOPY=llvm-objcopy
+            OBJDUMP=llvm-objdump
+            READELF=llvm-readelf
+            STRIP=llvm-strip
+            KBUILD_BUILD_USER=github-actions
+            KBUILD_BUILD_HOST=github-actions
+          )
+
+          make "${MAKE_ARGS[@]}" earth_defconfig
+          make "${MAKE_ARGS[@]}" Image.gz-dtb
+
+          test -f out/arch/arm64/boot/Image.gz-dtb
+          ls -lh out/arch/arm64/boot/Image.gz-dtb
+
+      - name: Set nama artifact
+        id: vars
         run: |
-          cd "$SRC_DIR"
-          make O=out ARCH=arm64 "$DEFCONFIG"
-          make O=out ARCH=arm64 olddefconfig
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          KERNEL_VER="$(make -s kernelversion 2>/dev/null || echo unknown)"
+          echo "zip_name=earth-${KERNEL_VER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "kernel_version=${KERNEL_VER}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
-      - name: Build kernel image
+      - name: Paket jadi zip flashable (AnyKernel3)
         run: |
-          cd "$SRC_DIR"
-          make O=out ARCH=arm64 -j"$(nproc)" "$MAKE_TARGET" 2>&1 | tee build.log
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/.github AnyKernel3/README.md
 
-      - name: Build kernel modules
-        if: inputs.build_modules
-        run: |
-          cd "$SRC_DIR"
-          make O=out ARCH=arm64 -j"$(nproc)" modules 2>&1 | tee -a build.log
-
-      - name: Stage kernel modules
-        if: inputs.build_modules
-        run: |
-          cd "$SRC_DIR"
-          make O=out ARCH=arm64 INSTALL_MOD_PATH="$PWD/modules_out" modules_install
-          rm -f modules_out/lib/modules/*/source modules_out/lib/modules/*/build
-
-      - name: Build AnyKernel3 flashable zip
-        if: inputs.make_anykernel
-        run: |
-          KERNEL_IMG="$SRC_DIR/out/arch/arm64/boot/Image.gz-dtb"
-          if [ ! -f "$KERNEL_IMG" ]; then
-            echo "::error::Image.gz-dtb tidak ditemukan. Pastikan make_target = Image.gz-dtb."
-            exit 1
-          fi
-
-          git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git anykernel
-          rm -rf anykernel/.git anykernel/README.md
-
-          cp "$KERNEL_IMG" anykernel/Image.gz-dtb
-
-          cat > anykernel/anykernel.sh <<'EOF'
+          cat > AnyKernel3/anykernel.sh <<'AK3'
           ### AnyKernel3 Ramdisk Mod Script
-          ## Redmi 12C (earth)
+          ## osm0sis @ xda-developers
 
+          ### AnyKernel setup
+          # global properties
           properties() { '
-          kernel.string=LineageOS 24.0 Kernel for Redmi 12C (earth)
+          kernel.string=Earth Kernel (LineageOS 23.2)
           do.devicecheck=1
           do.modules=0
-          do.systemless=0
+          do.systemless=1
           do.cleanup=1
           do.cleanuponabort=0
           device.name1=earth
+          device.name2=
+          device.name3=
+          device.name4=
+          device.name5=
           supported.versions=
           supported.patchlevels=
-          supported.vendorpatchlevels=
-          '; }
+          '; } # end properties
 
-          BLOCK=boot;
+          ### AnyKernel install
+          ## boot files attributes
+          boot_attributes() {
+          set_perm_recursive 0 0 755 644 $RAMDISK/*;
+          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+          } # end attributes
+
+          BLOCK=/dev/block/by-name/boot;
           IS_SLOT_DEVICE=auto;
           RAMDISK_COMPRESSION=auto;
           PATCH_VBMETA_FLAG=auto;
 
+          # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
           . tools/ak3-core.sh;
 
+          # boot install
           dump_boot;
+
           write_boot;
-          EOF
+          ## end boot install
+          AK3
 
-          mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          cd anykernel
-          zip -r9 "$GITHUB_WORKSPACE/artifacts/AnyKernel3-earth-${GITHUB_RUN_NUMBER}.zip" * \
-            -x '*placeholder'
+          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
 
-      - name: Collect artifacts
-        if: always()
-        run: |
-          mkdir -p artifacts
+          cd AnyKernel3
+          zip -r9 "../kernel-earth-${{ steps.vars.outputs.zip_name }}.zip" . \
+            -x '*.git*' '*.DS_Store*'
 
-          for f in Image.gz-dtb Image.gz Image; do
-            if [ -f "$SRC_DIR/out/arch/arm64/boot/$f" ]; then
-              cp "$SRC_DIR/out/arch/arm64/boot/$f" artifacts/
-            fi
-          done
+          cd ..
+          unzip -t "kernel-earth-${{ steps.vars.outputs.zip_name }}.zip"
+          ls -lh kernel-earth-*.zip
 
-          if [ -f "$SRC_DIR/out/System.map" ]; then cp "$SRC_DIR/out/System.map" artifacts/; fi
-          if [ -f "$SRC_DIR/out/.config" ]; then cp "$SRC_DIR/out/.config" artifacts/config.txt; fi
-          if [ -f "$SRC_DIR/build.log" ]; then cp "$SRC_DIR/build.log" artifacts/; fi
-
-          if [ -d "$SRC_DIR/modules_out/lib/modules" ]; then
-            (cd "$SRC_DIR/modules_out" && zip -r "$GITHUB_WORKSPACE/artifacts/modules.zip" lib)
-          fi
-
-          {
-            echo "Kernel repo   : $KERNEL_REPO"
-            echo "Kernel branch : $KERNEL_BRANCH"
-            echo "Kernel commit : $(git -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-            echo "Defconfig     : $DEFCONFIG"
-            echo "Target        : $MAKE_TARGET"
-            echo "Clang         : $(clang --version 2>/dev/null | head -n1 || echo unknown)"
-            echo "Date          : $(date -u)"
-          } > artifacts/build-info.txt
-
-          ls -lah artifacts
-
-      - name: Upload artifacts
-        if: always()
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-earth-${{ github.run_number }}-${{ github.run_attempt }}
-          path: artifacts/
-          if-no-files-found: warn
+          name: kernel-earth-${{ steps.vars.outputs.zip_name }}
+          path: kernel-earth-*.zip
+          if-no-files-found: error
           retention-days: 30
+
+      - name: Ringkasan
+        run: |
+          {
+            echo "## Kernel Earth berhasil di-build"
+            echo ""
+            echo "| Item | Nilai |"
+            echo "|------|-------|"
+            echo "| Kernel | \`${{ steps.vars.outputs.kernel_version }}\` |"
+            echo "| Commit | \`${{ steps.vars.outputs.short_sha }}\` |"
+            echo "| Artifact | \`kernel-earth-${{ steps.vars.outputs.zip_name }}\` |"
+            echo ""
+            echo "Zip flashable lewat recovery (AnyKernel3, device: earth, boot A/B)."
+          } >> "$GITHUB_STEP_SUMMARY"
