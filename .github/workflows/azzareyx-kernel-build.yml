@@ -137,6 +137,8 @@ jobs:
 
       - name: Patch SUSFS v2.4.0 + Inline Hooks
         run: |
+          mkdir -p logs
+          exec > >(tee -a logs/02-susfs.txt) 2>&1
           set -euo pipefail
           if ! git apply --whitespace=nowarn /tmp/ci/susfs-merged-kernel-side.patch; then
             echo "auto-fix: git apply gagal, coba --3way"
@@ -149,6 +151,8 @@ jobs:
 
       - name: Fix WiFi probe (lineage-24.0 reference)
         run: |
+          mkdir -p logs
+          exec > >(tee -a logs/03-wlan.txt) 2>&1
           set -euo pipefail
           if ! git apply --whitespace=nowarn /tmp/ci/fix-wlan-probe.patch; then
             echo "auto-fix: git apply gagal, coba --3way"
@@ -157,6 +161,8 @@ jobs:
 
       - name: Integrasi FinaSU ke source kernel
         run: |
+          mkdir -p logs
+          exec > >(tee -a logs/04-finasu.txt) 2>&1
           set -euo pipefail
           if [ "$FINASU_REF" != "v2.0.2" ]; then
             echo "::warning::Signature manager di-bake untuk FinaSU v2.0.2; sesuaikan KSU_EXPECTED_SIZE/HASH untuk $FINASU_REF"
@@ -177,11 +183,13 @@ jobs:
 
       - name: Tambah inline hook FinaSU (preinit + input)
         run: |
+          mkdir -p logs
+          exec > >(tee -a logs/05-inline-extra.txt) 2>&1
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
 
-          # --- fs/exec.c : preinit ---
+          # --- fs/exec.c : preinit, hanya di dalam __do_execve_file ---
           p = Path('fs/exec.c')
           s = p.read_text()
           if 'ksu_setup_preinit_file' not in s:
@@ -194,18 +202,23 @@ jobs:
               anchor = 'static int __do_execve_file(int fd, struct filename *filename,'
               assert anchor in s, 'anchor __do_execve_file tidak ada'
               s = s.replace(anchor, ext + anchor, 1)
+              start = s.index(anchor)
+              end = s.index('\n}\n', start)
+              func = s[start:end]
 
-              anchor = '\tint retval;\n'
-              assert anchor in s, 'anchor retval tidak ada'
-              s = s.replace(anchor, anchor + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tint preinit_fd = 0;\n#endif\n', 1)
+              a = '\tint retval;\n'
+              assert a in func, 'anchor retval tidak ada di __do_execve_file'
+              func = func.replace(a, a + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tint preinit_fd = 0;\n#endif\n', 1)
 
-              anchor = '\tif (IS_ERR(filename))\n\t\treturn PTR_ERR(filename);\n'
-              assert anchor in s, 'anchor IS_ERR(filename) tidak ada'
-              s = s.replace(anchor, anchor + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tpreinit_fd = ksu_setup_preinit_file(&filename, &argv);\n#endif\n', 1)
+              a = '\tif (IS_ERR(filename))\n\t\treturn PTR_ERR(filename);\n'
+              assert a in func, 'anchor IS_ERR(filename) tidak ada'
+              func = func.replace(a, a + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tpreinit_fd = ksu_setup_preinit_file(&filename, &argv);\n#endif\n', 1)
 
-              anchor = '\tretval = exec_binprm(bprm);\n'
-              assert anchor in s, 'anchor exec_binprm tidak ada'
-              s = s.replace(anchor, anchor + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tksu_preinit_handle_post_execveat(&fd, &filename, &argv, &envp, &flags, &retval, &preinit_fd);\n#endif\n', 1)
+              a = '\tretval = exec_binprm(bprm);\n'
+              assert a in func, 'anchor exec_binprm tidak ada'
+              func = func.replace(a, a + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tksu_preinit_handle_post_execveat(&fd, &filename, &argv, &envp, &flags, &retval, &preinit_fd);\n#endif\n', 1)
+
+              s = s[:start] + func + s[end:]
               p.write_text(s)
 
           # --- drivers/input/input.c : input hook ---
@@ -221,20 +234,27 @@ jobs:
           #endif
           '''
               s = s.replace(anchor, ext + anchor, 1)
-
-              anchor = 'input_get_disposition(dev, type, code, &value);'
-              assert anchor in s, 'anchor input_get_disposition tidak ada'
-              s = s.replace(anchor, anchor + '\n#ifdef CONFIG_KSU_SUSFS\n\tif (static_branch_unlikely(&ksu_is_input_hook_enabled))\n\t\tksu_handle_input_handle_event(&type, &code, &value);\n#endif', 1)
+              start = s.index(anchor)
+              end = s.index('\n}\n', start)
+              func = s[start:end]
+              a = 'input_get_disposition(dev, type, code, &value);'
+              assert a in func, 'anchor input_get_disposition tidak ada'
+              func = func.replace(a, a + '\n#ifdef CONFIG_KSU_SUSFS\n\tif (static_branch_unlikely(&ksu_is_input_hook_enabled))\n\t\tksu_handle_input_handle_event(&type, &code, &value);\n#endif', 1)
+              s = s[:start] + func + s[end:]
               p.write_text(s)
           print('inline extras OK')
           PY
 
       - name: Verifikasi inline hook FinaSU
         run: |
+          mkdir -p logs
+          exec > >(tee -a logs/06-inline-check.txt) 2>&1
           sh FinaSU/kernel/tools/check_susfs_inline.sh "$PWD"
 
       - name: Integrasi NoMount (v2.3.1 milik FinaSU)
         run: |
+          mkdir -p logs
+          exec > >(tee -a logs/07-nomount.txt) 2>&1
           set -euo pipefail
           mkdir -p fs/nomount
           cp -f FinaSU/userspace/nomount/kernel/src/Kconfig \
