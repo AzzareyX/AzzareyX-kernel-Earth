@@ -474,6 +474,50 @@ index 10d03262..f22f9307 100644
  }
  
  int escape_with_root_profile(void)
+diff --git a/kernel/preinit/runner/nolibc/sys.h b/kernel/preinit/runner/nolibc/sys.h
+index c5564f57..9bea3dcb 100644
+--- a/kernel/preinit/runner/nolibc/sys.h
++++ b/kernel/preinit/runner/nolibc/sys.h
+@@ -353,6 +353,7 @@ pid_t sys_vfork(void)
+ #if defined(__NR_vfork)
+ 	return my_syscall0(__NR_vfork);
+ #else
++#if defined(__NR_clone3)
+ 	/*
+ 	 * clone() could be used but has different argument orders per
+ 	 * architecture.
+@@ -363,6 +364,10 @@ pid_t sys_vfork(void)
+ 	};
+ 
+ 	return my_syscall2(__NR_clone3, &args, sizeof(args));
++#else
++	/* Kernel 4.19 tidak punya clone3; pakai clone() dengan semantik vfork. */
++	return my_syscall5(__NR_clone, CLONE_VM | CLONE_VFORK | SIGCHLD, 0, 0, 0, 0);
++#endif
+ #endif
+ }
+ #endif
+diff --git a/kernel/preinit/runner/nolibc/sys/mount.h b/kernel/preinit/runner/nolibc/sys/mount.h
+index e39ec02e..441fc5df 100644
+--- a/kernel/preinit/runner/nolibc/sys/mount.h
++++ b/kernel/preinit/runner/nolibc/sys/mount.h
+@@ -12,7 +12,15 @@
+ 
+ #include "../sys.h"
+ 
+-#include <linux/mount.h>
++#if defined(__has_include)
++#  if __has_include(<linux/mount.h>)
++#    include <linux/mount.h>
++#  else
++#    include <linux/fs.h>
++#  endif
++#else
++#  include <linux/mount.h>
++#endif
+ 
+ /*
+  * int mount(const char *source, const char *target,
 diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
 index b741a97b..5c7f7f50 100644
 --- a/kernel/runtime/ksud_integration.c
