@@ -15,10 +15,15 @@ index e20383c0..f5e712ab 100644
  #endif
 +#endif
 diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c
-index 38d58355..79438b9e 100644
+index 38d58355..59f87b24 100644
 --- a/kernel/feature/kernel_umount.c
 +++ b/kernel/feature/kernel_umount.c
-@@ -41,7 +41,17 @@ static const struct ksu_feature_handler kernel_umount_handler = {
+@@ -1,3 +1,4 @@
++#include <linux/version.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
+ #include <linux/task_work.h>
+@@ -41,7 +42,17 @@ static const struct ksu_feature_handler kernel_umount_handler = {
      .set_handler = kernel_umount_feature_set,
  };
  
@@ -37,10 +42,11 @@ index 38d58355..79438b9e 100644
  static void ksu_umount_mnt(struct path *path, int flags)
  {
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index c504ad6a..be8374c1 100644
+index c504ad6a..a40f4bc1 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
-@@ -1,3 +1,31 @@
+@@ -1,3 +1,32 @@
++#include <linux/version.h>
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
 +#include <linux/cache.h>
 +#include <linux/fs.h>
@@ -72,7 +78,7 @@ index c504ad6a..be8374c1 100644
  #include "selinux_hide.h"
  #include "infra/symbol_resolver.h"
  #include "linux/jump_label.h"
-@@ -1158,6 +1186,7 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
+@@ -1158,6 +1187,7 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
      return 0;
  }
  
@@ -80,7 +86,7 @@ index c504ad6a..be8374c1 100644
  static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, struct sidtab_entry *entry,
                                    char **scontext, u32 *scontext_len)
  {
-@@ -1171,13 +1200,25 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
+@@ -1171,13 +1201,25 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
          sidtab_sid2str_put(sidtab, entry, *scontext, *scontext_len);
      return rc;
  }
@@ -106,7 +112,7 @@ index c504ad6a..be8374c1 100644
      int rc = 0;
  
      if (scontext)
-@@ -1190,7 +1231,11 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -1190,7 +1232,11 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
      sidtab = policy->sidtab;
  
      // removed: force
@@ -118,7 +124,7 @@ index c504ad6a..be8374c1 100644
      if (!entry) {
          pr_err("SELinux: %s:  unrecognized SID %d\n", __func__, sid);
          rc = -EINVAL;
-@@ -1592,3 +1637,4 @@ allow:
+@@ -1592,3 +1638,4 @@ allow:
      avd->allowed = 0xffffffff;
      goto out;
  }
@@ -136,6 +142,24 @@ index 185557c4..2ece4e44 100644
  
      clear_fixmap(FIX_TEXT_POKE0);
  
+diff --git a/kernel/hook/lsm_hook.c b/kernel/hook/lsm_hook.c
+index 4598c6bc..bafc33bb 100644
+--- a/kernel/hook/lsm_hook.c
++++ b/kernel/hook/lsm_hook.c
+@@ -1,3 +1,4 @@
++#include <linux/version.h>
+ #include <linux/compiler.h>
+ #include <linux/errno.h>
+ #include <linux/kallsyms.h>
+diff --git a/kernel/hook/patch_memory.h b/kernel/hook/patch_memory.h
+index 0814d5f5..ce7437ba 100644
+--- a/kernel/hook/patch_memory.h
++++ b/kernel/hook/patch_memory.h
+@@ -1,3 +1,4 @@
++#include <linux/version.h>
+ /* SPDX-License-Identifier: GPL-2.0-only */
+ /*
+  * Copyright (C) 2023 bmax121. All Rights Reserved.
 diff --git a/kernel/hook/riscv64/patch_memory.c b/kernel/hook/riscv64/patch_memory.c
 index f10b925f..a5bd5be4 100644
 --- a/kernel/hook/riscv64/patch_memory.c
@@ -175,6 +199,15 @@ index 816b4a08..6bd4adf1 100644
  
      clear_fixmap(FIX_BTMAP_BEGIN);
  
+diff --git a/kernel/hook/x86_64/syscall_hook.c b/kernel/hook/x86_64/syscall_hook.c
+index 75ccd4a2..ce34739b 100644
+--- a/kernel/hook/x86_64/syscall_hook.c
++++ b/kernel/hook/x86_64/syscall_hook.c
+@@ -1,3 +1,4 @@
++#include <linux/version.h>
+ #ifdef __x86_64__
+ 
+ #include "../syscall_hook.h"
 diff --git a/kernel/infra/file_wrapper.c b/kernel/infra/file_wrapper.c
 index d23a4653..93cbd834 100644
 --- a/kernel/infra/file_wrapper.c
@@ -459,10 +492,15 @@ index b741a97b..5c7f7f50 100644
              } else {
                  pr_err("add rc len failed: statbuf 0x%lx", (unsigned long)st_size_ptr);
 diff --git a/kernel/selinux/inode.c b/kernel/selinux/inode.c
-index 1aa11cc1..a40ce94b 100644
+index 1aa11cc1..ccd22124 100644
 --- a/kernel/selinux/inode.c
 +++ b/kernel/selinux/inode.c
-@@ -22,7 +22,7 @@ int __init ksu_selinux_inode_init(void)
+@@ -1,3 +1,4 @@
++#include <linux/version.h>
+ #include <linux/errno.h>
+ #include <linux/err.h>
+ #include <linux/fs.h>
+@@ -22,7 +23,7 @@ int __init ksu_selinux_inode_init(void)
      ret = ksu_btf_field("lsm_blob_sizes", "lbs_inode", BTF_KIND_INT, sizeof(int), &blob_field);
      if (ret)
          goto fail;
@@ -471,7 +509,7 @@ index 1aa11cc1..a40ce94b 100644
                                     sizeof(blob_offset));
      if (ret) {
          pr_err("selinux_blob_sizes.lbs_inode unreadable (%d)\n", ret);
-@@ -52,7 +52,7 @@ int ksu_selinux_superblock_init(void)
+@@ -52,7 +53,7 @@ int ksu_selinux_superblock_init(void)
      ret = ksu_btf_field("lsm_blob_sizes", "lbs_superblock", BTF_KIND_INT, sizeof(int), &field);
      if (ret)
          return ret;
@@ -731,6 +769,15 @@ index 569ab15c..1df7a4bf 100644
  out_free:
      kvfree(payload);
  
+diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
+index 79fcad78..7f137ac6 100644
+--- a/kernel/selinux/selinux.c
++++ b/kernel/selinux/selinux.c
+@@ -1,3 +1,4 @@
++#include <linux/version.h>
+ #include "selinux.h"
+ #include "linux/cred.h"
+ #include "linux/sched.h"
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
 index 569a0032..37b573c4 100644
 --- a/kernel/selinux/sepolicy.c
@@ -1018,10 +1065,12 @@ index 569a0032..37b573c4 100644
  }
 +#endif
 diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
-index 57b2b822..8352aece 100644
+index 57b2b822..bb9e16ff 100644
 --- a/kernel/sulog/event.c
 +++ b/kernel/sulog/event.c
-@@ -2,7 +2,11 @@
+@@ -1,15 +1,19 @@
++#include <linux/version.h>
+ #include <asm/current.h>
  #include <linux/compat.h>
  #include <linux/cred.h>
  #include <linux/gfp.h>
@@ -1033,6 +1082,13 @@ index 57b2b822..8352aece 100644
  #include <linux/overflow.h>
  #include <linux/sched/signal.h>
  #include <linux/slab.h>
+ #include <linux/string.h>
+ #include <linux/uaccess.h>
+ 
+-#include <linux/version.h>
+ #if defined(__x86_64__) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0)
+ #include <linux/mm.h>
+ #endif
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
 index 8624a8ee..fabf6491 100644
 --- a/kernel/supercall/supercall.c
