@@ -1089,6 +1089,19 @@ index 57b2b822..bb9e16ff 100644
  #if defined(__x86_64__) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0)
  #include <linux/mm.h>
  #endif
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+index 715df2cc..3c2afcb3 100644
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -3,6 +3,8 @@
+ #include <linux/kallsyms.h>
+ #include <linux/mm.h>
+ #include <linux/ratelimit.h>
++#include <linux/sched/signal.h>
++#include <linux/sched/task.h>
+ #include <linux/string.h>
+ #include <linux/slab.h>
+ #include <linux/uaccess.h>
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
 index 8624a8ee..fabf6491 100644
 --- a/kernel/supercall/supercall.c
