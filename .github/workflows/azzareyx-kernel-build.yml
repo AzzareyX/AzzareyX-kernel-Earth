@@ -1,4 +1,4 @@
-name: Build Kernel Earth + FinaSU (Redmi 12C)
+name: Build Kernel Earth (CIP137/ST21 + FinaSU + SUSFS + NoMount)
 
 on:
   workflow_dispatch:
@@ -8,9 +8,21 @@ on:
         required: false
         default: "LineageOS/android_kernel_xiaomi_earth"
       kernel_ref:
-        description: "Branch/tag/commit kernel yang di-build"
+        description: "Branch kernel awal (sebelum merge CIP)"
         required: false
         default: "lineage-23.2"
+      cip_tag:
+        description: "Tag CIP target"
+        required: false
+        default: "v4.19.325-cip137"
+      st_tag:
+        description: "Tag ST target"
+        required: false
+        default: "v4.19-st21"
+      reference_ref:
+        description: "Branch referensi untuk resolusi konflik"
+        required: false
+        default: "lineage-24.0"
       finasu_ref:
         description: "Tag release FinaSU (harus cocok dengan signature manager)"
         required: false
@@ -23,19 +35,21 @@ permissions:
   contents: read
 
 concurrency:
-  group: kernel-earth-finasu-${{ github.ref }}
+  group: kernel-earth-cip-finasu-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build kernel + FinaSU + zip AnyKernel3
+    name: Merge CIP + FinaSU + SUSFS Inline + NoMount
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
 
     env:
       FINASU_REF: ${{ inputs.finasu_ref || 'v2.0.2' }}
+      CIP_TAG: ${{ inputs.cip_tag || 'v4.19.325-cip137' }}
+      ST_TAG: ${{ inputs.st_tag || 'v4.19-st21' }}
+      REFERENCE_REF: ${{ inputs.reference_ref || 'lineage-24.0' }}
       # Sertifikat signing APK manager FinaSU v2.0.2 (CN=FolkSU).
-      # Kernel hanya mengenali manager dengan size/hash ini.
       KSU_EXPECTED_SIZE: "0x02cc"
       KSU_EXPECTED_HASH: "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
 
@@ -43,10 +57,13 @@ jobs:
       - name: Checkout workflow files
         uses: actions/checkout@v4
 
-      - name: Simpan patch kompatibilitas
+      - name: Simpan patch + script ke /tmp
         run: |
-          cp patches/finasu-4.19.patch /tmp/finasu-4.19.patch
-          cp patches/susfs-4.19-v2.4.0.patch /tmp/susfs-4.19.patch
+          mkdir -p /tmp/ci
+          cp -a scripts /tmp/ci/
+          cp patches/finasu-4.19.patch /tmp/ci/
+          cp patches/susfs-merged-kernel-side.patch /tmp/ci/
+          cp patches/fix-wlan-probe.patch /tmp/ci/
 
       - name: Tentukan source
         id: src
@@ -65,12 +82,12 @@ jobs:
           echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
           echo "ref=${REF}" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout source kernel
+      - name: Checkout source kernel (full history)
         uses: actions/checkout@v4
         with:
           repository: ${{ steps.src.outputs.repo }}
           ref: ${{ steps.src.outputs.ref }}
-          fetch-depth: 1
+          fetch-depth: 0
 
       - name: Cek source kernel
         run: |
@@ -83,25 +100,64 @@ jobs:
             exit 1
           fi
           echo "Source OK: $(make -s kernelversion 2>/dev/null || echo unknown)"
+          echo -n "localversion-cip = "; cat localversion-cip 2>/dev/null || true
+          echo -n "localversion-st  = "; cat localversion-st 2>/dev/null || true
 
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison flex libssl-dev libelf-dev \
+            bc bison flex libssl-dev libelf-dev libyaml-dev device-tree-compiler \
             clang-17 lld-17 llvm-17 gcc-aarch64-linux-gnu \
             make zip unzip python3 cpio rsync
 
+      - name: Fetch CIP/ST + referensi, lalu merge
+        run: |
+          set -euo pipefail
+          git config user.email "build@github-actions"
+          git config user.name "GitHub Actions"
+
+          git remote add cip https://gitlab.com/cip-project/cip-kernel/linux-cip.git
+          git fetch --no-tags cip \
+            "refs/tags/${CIP_TAG}:refs/tags/cip-target" \
+            "refs/tags/${ST_TAG}:refs/tags/st-target"
+          git fetch --no-tags origin \
+            "refs/heads/${REFERENCE_REF}:refs/remotes/origin/${REFERENCE_REF}"
+
+          mkdir -p /tmp/earth-logs
+          set +e
+          bash /tmp/ci/scripts/auto-merge-cip.sh \
+            'cip-target^{}' 'st-target^{}' /tmp/earth-diagnosis /tmp/earth-logs \
+            "origin/${REFERENCE_REF}" 2>&1 | tee /tmp/earth-logs/01-merge.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          cp -a /tmp/earth-diagnosis diagnosis 2>/dev/null || true
+          cp -a /tmp/earth-logs logs 2>/dev/null || true
+          exit $rc
+
+      - name: Patch SUSFS v2.4.0 + Inline Hooks
+        run: |
+          set -euo pipefail
+          if ! git apply --whitespace=nowarn /tmp/ci/susfs-merged-kernel-side.patch; then
+            echo "auto-fix: git apply gagal, coba --3way"
+            git apply --3way --whitespace=nowarn /tmp/ci/susfs-merged-kernel-side.patch
+          fi
+          test -f fs/susfs.c
+          test -f include/linux/susfs.h
+          grep -q 'SUSFS_VERSION "v2.4.0"' include/linux/susfs.h
+          echo "SUSFS v2.4.0 + inline hooks terpasang"
+
+      - name: Fix WiFi probe (lineage-24.0 reference)
+        run: |
+          set -euo pipefail
+          if ! git apply --whitespace=nowarn /tmp/ci/fix-wlan-probe.patch; then
+            echo "auto-fix: git apply gagal, coba --3way"
+            git apply --3way --whitespace=nowarn /tmp/ci/fix-wlan-probe.patch
+          fi
+
       - name: Integrasi FinaSU ke source kernel
         run: |
-          KVER="$(make -s kernelversion)"
-          case "$KVER" in
-            4.19.*) ;;
-            *)
-              echo "::error::Patch FinaSU ini hanya untuk kernel 4.19 (dapat $KVER)"
-              exit 1
-              ;;
-          esac
+          set -euo pipefail
           if [ "$FINASU_REF" != "v2.0.2" ]; then
             echo "::warning::Signature manager di-bake untuk FinaSU v2.0.2; sesuaikan KSU_EXPECTED_SIZE/HASH untuk $FINASU_REF"
           fi
@@ -109,10 +165,8 @@ jobs:
           git clone https://github.com/LyraVoid/FinaSU.git FinaSU
           git -C FinaSU checkout "$FINASU_REF"
 
-          # Patch kompatibilitas Linux 4.19 (SELinux policy lama, seccomp,
-          # mount, task_work, nofault, fsnotify, dll). Dibuat untuk v2.0.2.
-          git -C FinaSU apply --check /tmp/finasu-4.19.patch
-          git -C FinaSU apply /tmp/finasu-4.19.patch
+          git -C FinaSU apply --check /tmp/ci/finasu-4.19.patch
+          git -C FinaSU apply /tmp/ci/finasu-4.19.patch
 
           sh ./FinaSU/kernel/setup.sh --dir "$PWD/FinaSU"
 
@@ -121,18 +175,67 @@ jobs:
           grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig
           echo "FinaSU $FINASU_REF terpasang di drivers/kernelsu"
 
-      - name: Patch SUSFS v2.4.0 + Inline Hooks untuk 4.19
+      - name: Tambah inline hook FinaSU (preinit + input)
         run: |
-          patch -p1 --batch --forward < /tmp/susfs-4.19.patch
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
 
-          test -f fs/susfs.c
-          test -f include/linux/susfs.h
-          test -f include/linux/susfs_def.h
-          grep -q 'SUSFS_VERSION "v2.4.0"' include/linux/susfs.h
-          echo "SUSFS v2.4.0 + inline hooks terpasang"
+          # --- fs/exec.c : preinit ---
+          p = Path('fs/exec.c')
+          s = p.read_text()
+          if 'ksu_setup_preinit_file' not in s:
+              ext = '''#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+          extern int ksu_setup_preinit_file(struct filename **filename_ptr, struct user_arg_ptr *argv_user);
+          extern int ksu_preinit_handle_post_execveat(int *fd, struct filename **filename_ptr, void *argv_user,
+                  void *envp_user, int *flags, int *retval, int *preinit_fd);
+          #endif
+          '''
+              anchor = 'static int __do_execve_file(int fd, struct filename *filename,'
+              assert anchor in s, 'anchor __do_execve_file tidak ada'
+              s = s.replace(anchor, ext + anchor, 1)
+
+              anchor = '\tint retval;\n'
+              assert anchor in s, 'anchor retval tidak ada'
+              s = s.replace(anchor, anchor + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tint preinit_fd = 0;\n#endif\n', 1)
+
+              anchor = '\tif (IS_ERR(filename))\n\t\treturn PTR_ERR(filename);\n'
+              assert anchor in s, 'anchor IS_ERR(filename) tidak ada'
+              s = s.replace(anchor, anchor + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tpreinit_fd = ksu_setup_preinit_file(&filename, &argv);\n#endif\n', 1)
+
+              anchor = '\tretval = exec_binprm(bprm);\n'
+              assert anchor in s, 'anchor exec_binprm tidak ada'
+              s = s.replace(anchor, anchor + '#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE\n\tksu_preinit_handle_post_execveat(&fd, &filename, &argv, &envp, &flags, &retval, &preinit_fd);\n#endif\n', 1)
+              p.write_text(s)
+
+          # --- drivers/input/input.c : input hook ---
+          p = Path('drivers/input/input.c')
+          s = p.read_text()
+          if 'ksu_handle_input_handle_event' not in s:
+              anchor = 'static void input_handle_event(struct input_dev *dev,'
+              assert anchor in s, 'anchor input_handle_event tidak ada'
+              ext = '''#ifdef CONFIG_KSU_SUSFS
+          #include <linux/jump_label.h>
+          extern struct static_key_true ksu_is_input_hook_enabled;
+          extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);
+          #endif
+          '''
+              s = s.replace(anchor, ext + anchor, 1)
+
+              anchor = 'input_get_disposition(dev, type, code, &value);'
+              assert anchor in s, 'anchor input_get_disposition tidak ada'
+              s = s.replace(anchor, anchor + '\n#ifdef CONFIG_KSU_SUSFS\n\tif (static_branch_unlikely(&ksu_is_input_hook_enabled))\n\t\tksu_handle_input_handle_event(&type, &code, &value);\n#endif', 1)
+              p.write_text(s)
+          print('inline extras OK')
+          PY
+
+      - name: Verifikasi inline hook FinaSU
+        run: |
+          sh FinaSU/kernel/tools/check_susfs_inline.sh "$PWD"
 
       - name: Integrasi NoMount (v2.3.1 milik FinaSU)
         run: |
+          set -euo pipefail
           mkdir -p fs/nomount
           cp -f FinaSU/userspace/nomount/kernel/src/Kconfig \
                 FinaSU/userspace/nomount/kernel/src/Makefile \
@@ -186,13 +289,13 @@ jobs:
 
           make "${MAKE_ARGS[@]}" earth_defconfig
 
-          # kernel 4.19 tidak punya scripts/config, jadi edit .config langsung
           ENABLE_OPTS="KSU KPROBES KALLSYMS KALLSYMS_ALL DEBUG_KERNEL EXT4_FS
                        OVERLAY_FS TMPFS TMPFS_XATTR KSU_HOOK_SUSFS_INLINE NOMOUNT
                        KSU_SUSFS KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT KSU_SUSFS_SUS_KSTAT
                        KSU_SUSFS_SPOOF_UNAME KSU_SUSFS_ENABLE_LOG KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
-                       KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG KSU_SUSFS_PRIORITY_UID_FILTER"
-          DISABLE_OPTS="KSU_SUSFS_SUS_MAP KSU_SUSFS_OPEN_REDIRECT KSU_HOOK_TRACEPOINT"
+                       KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG KSU_SUSFS_OPEN_REDIRECT
+                       KSU_SUSFS_SUS_MAP KSU_SUSFS_PRIORITY_UID_FILTER"
+          DISABLE_OPTS="KSU_HOOK_TRACEPOINT"
 
           for opt in $ENABLE_OPTS; do
             sed -i "/^CONFIG_${opt}=/d; /^# CONFIG_${opt} is not set/d" out/.config
@@ -212,15 +315,12 @@ jobs:
               exit 1
             fi
           done
-          for opt in KSU_SUSFS_SUS_MAP KSU_SUSFS_OPEN_REDIRECT KSU_HOOK_TRACEPOINT; do
-            if ! grep -q "^# CONFIG_${opt} is not set" out/.config; then
-              echo "::error::CONFIG_${opt} seharusnya nonaktif di out/.config"
-              exit 1
-            fi
-          done
+          if ! grep -q "^# CONFIG_KSU_HOOK_TRACEPOINT is not set" out/.config; then
+            echo "::error::CONFIG_KSU_HOOK_TRACEPOINT seharusnya nonaktif"
+            exit 1
+          fi
           grep -E "CONFIG_(KSU|KSU_SUSFS|NOMOUNT|KPROBES|KALLSYMS_ALL|EXT4_FS|OVERLAY_FS|THREAD_INFO_IN_TASK)=" out/.config || true
 
-          # FinaSU preinit runner butuh UAPI headers di out/usr/include.
           make "${MAKE_ARGS[@]}" INSTALL_HDR_PATH="$PWD/out/usr" headers_install
           test -f out/usr/include/linux/unistd.h
 
@@ -234,9 +334,6 @@ jobs:
           test -f out/vmlinux
           grep -q "KernelSU Manager signature size: ${KSU_EXPECTED_SIZE}" kernel-build.log
           grep -q "KernelSU Manager signature hash: ${KSU_EXPECTED_HASH}" kernel-build.log
-          if ! llvm-nm out/vmlinux | grep -qE " (ksu_|kernelsu_)"; then
-            echo "::warning::Simbol ksu tidak terdeteksi di vmlinux, cek hasil boot di device"
-          fi
           ls -lh out/arch/arm64/boot/Image.gz-dtb
 
       - name: Unduh manager FinaSU
@@ -255,12 +352,13 @@ jobs:
         run: |
           SHORT_SHA="$(git rev-parse --short HEAD)"
           KERNEL_VER="$(make -s kernelversion 2>/dev/null || echo unknown)"
-          echo "zip_name=earth-finasu-susfs-nomount-${KERNEL_VER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=earth-cip137-st21-finasu-susfs-nomount-${KERNEL_VER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "kernel_version=${KERNEL_VER}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Paket jadi zip flashable (AnyKernel3)
         run: |
+          set -euo pipefail
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           rm -rf AnyKernel3/.git AnyKernel3/.github AnyKernel3/README.md
 
@@ -271,7 +369,7 @@ jobs:
           ### AnyKernel setup
           # global properties
           properties() { '
-          kernel.string=Earth Kernel + FinaSU + SUSFS + NoMount (LineageOS 23.2)
+          kernel.string=Earth Kernel + FinaSU + SUSFS Inline + NoMount (CIP137/ST21)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -321,12 +419,16 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-earth-finasu-${{ steps.vars.outputs.zip_name }}
+          name: kernel-earth-${{ steps.vars.outputs.zip_name }}
           path: |
             kernel-earth-*.zip
             FinaSU-manager-*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Kumpulkan log
+        if: always()
+        run: bash /tmp/ci/scripts/collect-logs.sh || true
 
       - name: Upload log build (selalu, termasuk saat gagal)
         if: always()
@@ -335,6 +437,9 @@ jobs:
           name: build-log-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             kernel-build.log
+            log.txt
+            logs/**
+            diagnosis/**
             out/.config
           if-no-files-found: ignore
           retention-days: 7
@@ -342,18 +447,21 @@ jobs:
       - name: Ringkasan
         run: |
           {
-            echo "## Kernel Earth + FinaSU berhasil di-build"
+            echo "## Kernel Earth CIP137/ST21 + FinaSU + SUSFS Inline + NoMount"
             echo ""
             echo "| Item | Nilai |"
             echo "|------|-------|"
             echo "| Kernel | \`${{ steps.vars.outputs.kernel_version }}\` |"
-            echo "| Commit kernel | \`${{ steps.vars.outputs.short_sha }}\` |"
+            echo "| Merge commit | \`${{ steps.vars.outputs.short_sha }}\` |"
+            echo "| CIP | \`${CIP_TAG}\` |"
+            echo "| ST | \`${ST_TAG}\` |"
+            echo "| Referensi merge | \`${REFERENCE_REF}\` |"
             echo "| FinaSU | \`${FINASU_REF}\` |"
-            echo "| SUSFS | v2.4.0 + Inline hooks (backport 4.19) |"
+            echo "| SUSFS | v2.4.0 + Inline hooks |"
             echo "| NoMount | v2.3.1 (built-in) |"
-            echo "| Artifact | \`kernel-earth-finasu-${{ steps.vars.outputs.zip_name }}\` |"
+            echo "| Artifact | \`kernel-earth-${{ steps.vars.outputs.zip_name }}\` |"
             echo ""
             echo "Zip flashable lewat recovery (AnyKernel3, device: earth, boot A/B) + APK manager FinaSU."
             echo ""
-            echo "SELinux-hide FinaSU dinonaktifkan pada kernel 4.19; fitur root/modul/Zygisk/Sui/SUSFS/NoMount tetap diusahakan aktif."
+            echo "SELinux-hide FinaSU dinonaktifkan pada kernel 4.19; hiding memakai SUSFS."
           } >> "$GITHUB_STEP_SUMMARY"
