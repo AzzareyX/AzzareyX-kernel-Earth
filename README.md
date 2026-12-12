@@ -1,1 +1,0 @@
-# AzzareyX-kernel-Earth
