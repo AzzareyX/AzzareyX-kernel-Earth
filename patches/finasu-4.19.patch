@@ -422,7 +422,7 @@ index 1aa11cc1..a40ce94b 100644
          return ret;
      if (offset < 0 || offset % __alignof__(struct superblock_security_struct))
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 569ab15c..1bb3c1e5 100644
+index 569ab15c..902acb9a 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
 @@ -17,7 +17,9 @@
@@ -491,7 +491,7 @@ index 569ab15c..1bb3c1e5 100644
      ksu_type(db, KERNEL_SU_DOMAIN, "domain");
      ksu_permissive(db, KERNEL_SU_DOMAIN);
      ksu_typeattribute(db, KERNEL_SU_DOMAIN, "mlstrustedsubject");
-@@ -174,6 +130,71 @@ void apply_kernelsu_rules()
+@@ -174,6 +130,74 @@ void apply_kernelsu_rules()
      // Let zygote umount hidden mounts without installing zygisk
      ksu_allow(db, "zygote", "labeledfs", "filesystem", "unmount");
  #endif
@@ -512,6 +512,9 @@ index 569ab15c..1bb3c1e5 100644
 +    rcu_read_unlock();
 +
 +    reset_avc_cache(0);
++#ifdef CONFIG_KSU_SUSFS
++    susfs_set_batch_sid();
++#endif
 +#else
 +    struct selinux_policy *pol, *old_pol;
 +    struct policydb *db;
@@ -563,7 +566,7 @@ index 569ab15c..1bb3c1e5 100644
  
      rcu_assign_pointer(selinux_state.policy, pol);
      synchronize_rcu();
-@@ -189,6 +210,7 @@ void apply_kernelsu_rules()
+@@ -189,6 +213,7 @@ void apply_kernelsu_rules()
  #endif
  out_unlock:
      mutex_unlock(&selinux_state.policy_mutex);
@@ -571,7 +574,7 @@ index 569ab15c..1bb3c1e5 100644
  }
  
  #define KSU_SEPOLICY_MAX_BATCH_SIZE (8U * 1024U * 1024U)
-@@ -458,7 +480,9 @@ static int apply_one_sepolicy_cmd(struct policydb *db, const struct sepol_data *
+@@ -458,7 +483,9 @@ static int apply_one_sepolicy_cmd(struct policydb *db, const struct sepol_data *
  
  int handle_sepolicy(void __user *user_data, u64 data_len)
  {
@@ -581,7 +584,7 @@ index 569ab15c..1bb3c1e5 100644
      struct policydb *db;
      struct sepol_batch_cursor cursor;
      u8 *payload;
-@@ -488,6 +512,10 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -488,6 +515,10 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
          pr_info("SELinux permissive or disabled when handle policy!\n");
      }
  
@@ -592,7 +595,7 @@ index 569ab15c..1bb3c1e5 100644
      mutex_lock(&selinux_state.policy_mutex);
  
      old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
-@@ -498,6 +526,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -498,6 +529,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
          goto out_unlock;
      }
      db = &pol->policydb;
@@ -600,7 +603,7 @@ index 569ab15c..1bb3c1e5 100644
  
      cursor.cur = payload;
      cursor.end = payload + (size_t)data_len;
-@@ -514,21 +543,21 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -514,21 +546,21 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
          ret = sepol_read_cmd_header(&cursor, &header);
          if (ret < 0) {
              pr_err("sepol: failed to read cmd header #%u.\n", cmd_index);
@@ -625,19 +628,22 @@ index 569ab15c..1bb3c1e5 100644
              }
          }
  
-@@ -541,6 +570,11 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -541,6 +573,14 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
          cmd_index++;
      }
  
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
 +    rcu_read_unlock();
 +    reset_avc_cache(0);
++#ifdef CONFIG_KSU_SUSFS
++    susfs_set_batch_sid();
++#endif
 +    ret = success_cmd_count;
 +#else
  #if !defined(CONFIG_KSU_SUSFS) || !defined(KSU_SUSFS_HAS_TYPE_REGISTRATION)
      pol->latest_granting = old_pol->latest_granting + 1;
      if (!ksu_advance_original_types(db, &old_pol->policydb, old_pol->latest_granting, pol->latest_granting))
-@@ -562,10 +596,18 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -562,10 +602,18 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
      ret = success_cmd_count;
      goto out_unlock;
  
@@ -659,7 +665,7 @@ index 569ab15c..1bb3c1e5 100644
      kvfree(payload);
  
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 569a0032..02b89ae0 100644
+index 569a0032..5c34bf5d 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
 @@ -556,8 +556,10 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
@@ -747,7 +753,7 @@ index 569a0032..02b89ae0 100644
      struct ebitmap *new_type_attr_map_array =
          ksu_kvrealloc(db->type_attr_map_array, value * sizeof(struct ebitmap), (value - 1) * sizeof(struct ebitmap));
  
-@@ -741,6 +778,118 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -741,6 +778,122 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
      susfs_add_sus_type(type_name, type->value);
  #endif
      return true;
@@ -861,12 +867,16 @@ index 569a0032..02b89ae0 100644
 +		ebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1,
 +				1);
 +	}
++
++#ifdef KSU_SUSFS_HAS_TYPE_REGISTRATION
++	susfs_add_sus_type(type_name, value);
++#endif
 +    return true;
 +#endif
  }
  
  static bool set_type_state(struct policydb *db, const char *type_name, bool permissive)
-@@ -770,7 +919,11 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
+@@ -770,7 +923,11 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
  
  static void add_typeattribute_raw(struct policydb *db, struct type_datum *type, struct type_datum *attr)
  {
@@ -878,7 +888,7 @@ index 569a0032..02b89ae0 100644
      ebitmap_set_bit(sattr, attr->value - 1, 1);
  
      struct hashtab_node *node;
-@@ -959,6 +1112,7 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
+@@ -959,6 +1116,7 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
  
  // ======== sepolicy ========
  
@@ -886,7 +896,7 @@ index 569a0032..02b89ae0 100644
  void ksu_destroy_sepolicy(struct selinux_policy *pol)
  {
      policydb_destroy(&pol->policydb);
-@@ -1044,3 +1198,4 @@ out_free_data:
+@@ -1044,3 +1202,4 @@ out_free_data:
  
      return ERR_PTR(ret);
  }
