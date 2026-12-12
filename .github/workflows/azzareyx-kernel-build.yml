@@ -44,7 +44,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Simpan patch kompatibilitas
-        run: cp patches/finasu-4.19.patch /tmp/finasu-4.19.patch
+        run: |
+          cp patches/finasu-4.19.patch /tmp/finasu-4.19.patch
+          cp patches/susfs-4.19-v2.4.0.patch /tmp/susfs-4.19.patch
 
       - name: Tentukan source
         id: src
@@ -119,6 +121,45 @@ jobs:
           grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig
           echo "FinaSU $FINASU_REF terpasang di drivers/kernelsu"
 
+      - name: Patch SUSFS v2.4.0 + Inline Hooks untuk 4.19
+        run: |
+          patch -p1 --batch --forward < /tmp/susfs-4.19.patch
+
+          test -f fs/susfs.c
+          test -f include/linux/susfs.h
+          test -f include/linux/susfs_def.h
+          grep -q 'SUSFS_VERSION "v2.4.0"' include/linux/susfs.h
+          echo "SUSFS v2.4.0 + inline hooks terpasang"
+
+      - name: Integrasi NoMount (v2.3.1 milik FinaSU)
+        run: |
+          mkdir -p fs/nomount
+          cp -f FinaSU/userspace/nomount/kernel/src/Kconfig \
+                FinaSU/userspace/nomount/kernel/src/Makefile \
+                FinaSU/userspace/nomount/kernel/src/nomount.c \
+                FinaSU/userspace/nomount/kernel/src/nomount.h \
+                fs/nomount/
+
+          if ! grep -q 'source "fs/nomount/Kconfig"' fs/Kconfig; then
+            awk '
+              /^endmenu/ { last_match = NR }
+              { lines[NR] = $0 }
+              END {
+                for (i = 1; i <= NR; i++) {
+                  if (i == last_match) print "source \"fs/nomount/Kconfig\""
+                  print lines[i]
+                }
+              }
+            ' fs/Kconfig > fs/Kconfig.tmp && mv fs/Kconfig.tmp fs/Kconfig
+          fi
+
+          grep -q 'nomount' fs/Makefile || echo 'obj-$(CONFIG_NOMOUNT) += nomount/' >> fs/Makefile
+
+          test -f fs/nomount/nomount.c
+          grep -q 'fs/nomount/Kconfig' fs/Kconfig
+          grep -q 'nomount' fs/Makefile
+          echo "NoMount v2.3.1 terpasang di fs/nomount"
+
       - name: Build kernel
         run: |
           set -o pipefail
@@ -146,21 +187,38 @@ jobs:
           make "${MAKE_ARGS[@]}" earth_defconfig
 
           # kernel 4.19 tidak punya scripts/config, jadi edit .config langsung
-          for opt in KSU KPROBES KALLSYMS KALLSYMS_ALL DEBUG_KERNEL EXT4_FS \
-                     OVERLAY_FS TMPFS TMPFS_XATTR KSU_HOOK_TRACEPOINT; do
+          ENABLE_OPTS="KSU KPROBES KALLSYMS KALLSYMS_ALL DEBUG_KERNEL EXT4_FS
+                       OVERLAY_FS TMPFS TMPFS_XATTR KSU_HOOK_SUSFS_INLINE NOMOUNT
+                       KSU_SUSFS KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT KSU_SUSFS_SUS_KSTAT
+                       KSU_SUSFS_SPOOF_UNAME KSU_SUSFS_ENABLE_LOG KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+                       KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG KSU_SUSFS_PRIORITY_UID_FILTER"
+          DISABLE_OPTS="KSU_SUSFS_SUS_MAP KSU_SUSFS_OPEN_REDIRECT KSU_HOOK_TRACEPOINT"
+
+          for opt in $ENABLE_OPTS; do
             sed -i "/^CONFIG_${opt}=/d; /^# CONFIG_${opt} is not set/d" out/.config
             echo "CONFIG_${opt}=y" >> out/.config
+          done
+          for opt in $DISABLE_OPTS; do
+            sed -i "/^CONFIG_${opt}=/d; /^# CONFIG_${opt} is not set/d" out/.config
+            echo "# CONFIG_${opt} is not set" >> out/.config
           done
 
           make "${MAKE_ARGS[@]}" olddefconfig
 
-          for opt in KSU KPROBES KALLSYMS_ALL EXT4_FS OVERLAY_FS TMPFS_XATTR KSU_HOOK_TRACEPOINT; do
+          for opt in KSU KPROBES KALLSYMS_ALL EXT4_FS OVERLAY_FS TMPFS_XATTR KSU_HOOK_SUSFS_INLINE \
+                     NOMOUNT KSU_SUSFS KSU_SUSFS_PRIORITY_UID_FILTER; do
             if ! grep -q "^CONFIG_${opt}=y" out/.config; then
               echo "::error::CONFIG_${opt} tidak aktif di out/.config"
               exit 1
             fi
           done
-          grep -E "CONFIG_(KSU|KPROBES|KALLSYMS_ALL|EXT4_FS|OVERLAY_FS|THREAD_INFO_IN_TASK)=" out/.config || true
+          for opt in KSU_SUSFS_SUS_MAP KSU_SUSFS_OPEN_REDIRECT KSU_HOOK_TRACEPOINT; do
+            if ! grep -q "^# CONFIG_${opt} is not set" out/.config; then
+              echo "::error::CONFIG_${opt} seharusnya nonaktif di out/.config"
+              exit 1
+            fi
+          done
+          grep -E "CONFIG_(KSU|KSU_SUSFS|NOMOUNT|KPROBES|KALLSYMS_ALL|EXT4_FS|OVERLAY_FS|THREAD_INFO_IN_TASK)=" out/.config || true
 
           # FinaSU preinit runner butuh UAPI headers di out/usr/include.
           make "${MAKE_ARGS[@]}" INSTALL_HDR_PATH="$PWD/out/usr" headers_install
@@ -197,7 +255,7 @@ jobs:
         run: |
           SHORT_SHA="$(git rev-parse --short HEAD)"
           KERNEL_VER="$(make -s kernelversion 2>/dev/null || echo unknown)"
-          echo "zip_name=earth-finasu-${KERNEL_VER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=earth-finasu-susfs-nomount-${KERNEL_VER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "kernel_version=${KERNEL_VER}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
@@ -213,7 +271,7 @@ jobs:
           ### AnyKernel setup
           # global properties
           properties() { '
-          kernel.string=Earth Kernel + FinaSU (LineageOS 23.2)
+          kernel.string=Earth Kernel + FinaSU + SUSFS + NoMount (LineageOS 23.2)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -291,10 +349,11 @@ jobs:
             echo "| Kernel | \`${{ steps.vars.outputs.kernel_version }}\` |"
             echo "| Commit kernel | \`${{ steps.vars.outputs.short_sha }}\` |"
             echo "| FinaSU | \`${FINASU_REF}\` |"
+            echo "| SUSFS | v2.4.0 + Inline hooks (backport 4.19) |"
+            echo "| NoMount | v2.3.1 (built-in) |"
             echo "| Artifact | \`kernel-earth-finasu-${{ steps.vars.outputs.zip_name }}\` |"
             echo ""
             echo "Zip flashable lewat recovery (AnyKernel3, device: earth, boot A/B) + APK manager FinaSU."
             echo ""
-            echo "SUSFS tidak tersedia: patch SUSFS untuk kernel 4.19 masih v1.5.5, FinaSU butuh v2.3+."
-            echo "SELinux-hide FinaSU dinonaktifkan pada kernel 4.19; fitur root/modul/Zygisk/Sui tetap aktif."
+            echo "SELinux-hide FinaSU dinonaktifkan pada kernel 4.19; fitur root/modul/Zygisk/Sui/SUSFS/NoMount tetap diusahakan aktif."
           } >> "$GITHUB_STEP_SUMMARY"
