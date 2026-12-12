@@ -258,17 +258,20 @@ index a9d2b634..6f00512b 100644
  }
 +#endif // LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
 diff --git a/kernel/infra/su_mount_ns.c b/kernel/infra/su_mount_ns.c
-index 5f6551bc..b382af2e 100644
+index 5f6551bc..87674524 100644
 --- a/kernel/infra/su_mount_ns.c
 +++ b/kernel/infra/su_mount_ns.c
-@@ -12,6 +12,7 @@
+@@ -12,8 +12,9 @@
  #include <linux/slab.h>
  #include <linux/syscalls.h>
  #include <linux/task_work.h>
 +#include <linux/uaccess.h>
  #include <linux/version.h>
- #include <uapi/linux/mount.h>
+-#include <uapi/linux/mount.h>
++#include <linux/mount.h>
  
+ #include "arch.h"
+ #include "klog.h" // IWYU pragma: keep
 @@ -21,8 +22,13 @@
  #include "infra/su_mount_ns.h"
  #include "util.h"
