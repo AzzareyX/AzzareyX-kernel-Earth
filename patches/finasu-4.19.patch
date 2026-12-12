@@ -302,10 +302,18 @@ index 5f6551bc..87674524 100644
  
      if (pm_ret < 0) {
 diff --git a/kernel/manager/dynamic_manager.c b/kernel/manager/dynamic_manager.c
-index 8c613cb6..f240795c 100644
+index 8c613cb6..2b81eae3 100644
 --- a/kernel/manager/dynamic_manager.c
 +++ b/kernel/manager/dynamic_manager.c
-@@ -637,7 +637,7 @@ void ksu_dynamic_manager_persist(void)
+@@ -9,6 +9,7 @@
+ #include <linux/pid.h>
+ #include <linux/rcupdate.h>
+ #include <linux/sched.h>
++#include <linux/sched/task.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+ #include <linux/task_work.h>
+@@ -637,7 +638,7 @@ void ksu_dynamic_manager_persist(void)
          goto put_task;
      }
      cb->func = do_persist_dynamic_manager;
@@ -368,10 +376,25 @@ index e3f3a022..9d1e14fb 100644
  };
  
 diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
-index 0aa3c5f6..e05ad4a6 100644
+index 0aa3c5f6..7e058ff9 100644
 --- a/kernel/policy/allowlist.c
 +++ b/kernel/policy/allowlist.c
-@@ -540,7 +540,7 @@ void ksu_persistent_allow_list()
+@@ -1,4 +1,6 @@
+ #include <linux/rcupdate.h>
++#include <linux/cred.h>
++#include <linux/pid.h>
+ #include <linux/limits.h>
+ #include <linux/rculist.h>
+ #include <linux/mutex.h>
+@@ -11,6 +13,7 @@
+ #include <linux/list.h>
+ #include <linux/printk.h>
+ #include <linux/slab.h>
++#include <linux/sched/task.h>
+ #include <linux/types.h>
+ #include <linux/version.h>
+ #include <linux/compiler_types.h>
+@@ -540,7 +543,7 @@ void ksu_persistent_allow_list()
          goto put_task;
      }
      cb->func = do_persistent_allow_list;
@@ -458,10 +481,18 @@ index 1aa11cc1..a40ce94b 100644
          return ret;
      if (offset < 0 || offset % __alignof__(struct superblock_security_struct))
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 569ab15c..902acb9a 100644
+index 569ab15c..1df7a4bf 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
-@@ -17,7 +17,9 @@
+@@ -1,6 +1,7 @@
+ #include "linux/rcupdate.h"
+ #include "security.h"
+ #include <linux/uaccess.h>
++#include <linux/mm.h>
+ #include <linux/types.h>
+ #include <linux/version.h>
+ #include <linux/lockdep.h>
+@@ -17,7 +18,9 @@
  
  struct selinux_policy *backup_sepolicy;
  
@@ -471,7 +502,7 @@ index 569ab15c..902acb9a 100644
  
  #define ALL NULL
  
-@@ -47,54 +49,8 @@ static void reset_avc_cache(u32 seqno)
+@@ -47,54 +50,8 @@ static void reset_avc_cache(u32 seqno)
      selinux_xfrm_notify_policyload();
  }
  
@@ -527,7 +558,7 @@ index 569ab15c..902acb9a 100644
      ksu_type(db, KERNEL_SU_DOMAIN, "domain");
      ksu_permissive(db, KERNEL_SU_DOMAIN);
      ksu_typeattribute(db, KERNEL_SU_DOMAIN, "mlstrustedsubject");
-@@ -174,6 +130,74 @@ void apply_kernelsu_rules()
+@@ -174,6 +131,74 @@ void apply_kernelsu_rules()
      // Let zygote umount hidden mounts without installing zygisk
      ksu_allow(db, "zygote", "labeledfs", "filesystem", "unmount");
  #endif
@@ -602,7 +633,7 @@ index 569ab15c..902acb9a 100644
  
      rcu_assign_pointer(selinux_state.policy, pol);
      synchronize_rcu();
-@@ -189,6 +213,7 @@ void apply_kernelsu_rules()
+@@ -189,6 +214,7 @@ void apply_kernelsu_rules()
  #endif
  out_unlock:
      mutex_unlock(&selinux_state.policy_mutex);
@@ -610,7 +641,7 @@ index 569ab15c..902acb9a 100644
  }
  
  #define KSU_SEPOLICY_MAX_BATCH_SIZE (8U * 1024U * 1024U)
-@@ -458,7 +483,9 @@ static int apply_one_sepolicy_cmd(struct policydb *db, const struct sepol_data *
+@@ -458,7 +484,9 @@ static int apply_one_sepolicy_cmd(struct policydb *db, const struct sepol_data *
  
  int handle_sepolicy(void __user *user_data, u64 data_len)
  {
@@ -620,7 +651,7 @@ index 569ab15c..902acb9a 100644
      struct policydb *db;
      struct sepol_batch_cursor cursor;
      u8 *payload;
-@@ -488,6 +515,10 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -488,6 +516,10 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
          pr_info("SELinux permissive or disabled when handle policy!\n");
      }
  
@@ -631,7 +662,7 @@ index 569ab15c..902acb9a 100644
      mutex_lock(&selinux_state.policy_mutex);
  
      old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
-@@ -498,6 +529,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -498,6 +530,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
          goto out_unlock;
      }
      db = &pol->policydb;
@@ -639,7 +670,7 @@ index 569ab15c..902acb9a 100644
  
      cursor.cur = payload;
      cursor.end = payload + (size_t)data_len;
-@@ -514,21 +546,21 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -514,21 +547,21 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
          ret = sepol_read_cmd_header(&cursor, &header);
          if (ret < 0) {
              pr_err("sepol: failed to read cmd header #%u.\n", cmd_index);
@@ -664,7 +695,7 @@ index 569ab15c..902acb9a 100644
              }
          }
  
-@@ -541,6 +573,14 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -541,6 +574,14 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
          cmd_index++;
      }
  
@@ -679,7 +710,7 @@ index 569ab15c..902acb9a 100644
  #if !defined(CONFIG_KSU_SUSFS) || !defined(KSU_SUSFS_HAS_TYPE_REGISTRATION)
      pol->latest_granting = old_pol->latest_granting + 1;
      if (!ksu_advance_original_types(db, &old_pol->policydb, old_pol->latest_granting, pol->latest_granting))
-@@ -562,10 +602,18 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -562,10 +603,18 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
      ret = success_cmd_count;
      goto out_unlock;
  
@@ -701,10 +732,18 @@ index 569ab15c..902acb9a 100644
      kvfree(payload);
  
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 569a0032..5c34bf5d 100644
+index 569a0032..9cf74093 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
-@@ -556,8 +556,10 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
+@@ -5,6 +5,7 @@
+ #include "ss/policydb.h"
+ #include "ss/services.h"
+ #include <linux/gfp.h>
++#include <linux/mm.h>
+ #include <linux/printk.h>
+ #include <linux/slab.h>
+ #include <linux/version.h>
+@@ -556,8 +557,10 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
  {
      struct type_datum *src, *tgt, *def;
      struct class_datum *cls;
@@ -715,7 +754,7 @@ index 569a0032..5c34bf5d 100644
  
      src = symtab_search(&db->p_types, s);
      if (src == NULL) {
-@@ -580,6 +582,7 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
+@@ -580,6 +583,7 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
          return false;
      }
  
@@ -723,7 +762,7 @@ index 569a0032..5c34bf5d 100644
      struct filename_trans_key key;
      key.ttype = tgt->value;
      key.tclass = cls->value;
-@@ -637,6 +640,39 @@ free_trans:
+@@ -637,6 +641,39 @@ free_trans:
      kfree(trans);
  out:
      return false;
@@ -763,7 +802,7 @@ index 569a0032..5c34bf5d 100644
  }
  
  static bool add_genfscon(struct policydb *db, const char *fs_name, const char *path, const char *context)
-@@ -678,7 +714,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -678,7 +715,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
      }
  
      u32 value = ++db->p_types.nprim;
@@ -772,7 +811,7 @@ index 569a0032..5c34bf5d 100644
      if (!type) {
          pr_err("add_type: alloc type_datum failed.\n");
          return false;
-@@ -688,7 +724,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -688,7 +725,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
      type->value = value;
      type->attribute = attr;
  
@@ -781,7 +820,7 @@ index 569a0032..5c34bf5d 100644
      if (!key) {
          pr_err("add_type: alloc key failed.\n");
          return false;
-@@ -699,6 +735,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -699,6 +736,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
          return false;
      }
  
@@ -789,7 +828,7 @@ index 569a0032..5c34bf5d 100644
      struct ebitmap *new_type_attr_map_array =
          ksu_kvrealloc(db->type_attr_map_array, value * sizeof(struct ebitmap), (value - 1) * sizeof(struct ebitmap));
  
-@@ -741,6 +778,122 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -741,6 +779,122 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
      susfs_add_sus_type(type_name, type->value);
  #endif
      return true;
@@ -912,7 +951,7 @@ index 569a0032..5c34bf5d 100644
  }
  
  static bool set_type_state(struct policydb *db, const char *type_name, bool permissive)
-@@ -770,7 +923,11 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
+@@ -770,7 +924,11 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
  
  static void add_typeattribute_raw(struct policydb *db, struct type_datum *type, struct type_datum *attr)
  {
@@ -924,7 +963,7 @@ index 569a0032..5c34bf5d 100644
      ebitmap_set_bit(sattr, attr->value - 1, 1);
  
      struct hashtab_node *node;
-@@ -959,6 +1116,7 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
+@@ -959,6 +1117,7 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
  
  // ======== sepolicy ========
  
@@ -932,7 +971,7 @@ index 569a0032..5c34bf5d 100644
  void ksu_destroy_sepolicy(struct selinux_policy *pol)
  {
      policydb_destroy(&pol->policydb);
-@@ -1044,3 +1202,4 @@ out_free_data:
+@@ -1044,3 +1203,4 @@ out_free_data:
  
      return ERR_PTR(ret);
  }
