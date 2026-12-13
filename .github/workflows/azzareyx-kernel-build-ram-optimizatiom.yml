@@ -1,4 +1,4 @@
-name: Build Kernel Earth (CIP137/ST21 + FinaSU + SUSFS + NoMount)
+name: Build Kernel Earth with ram optimization experimental (CIP137/ST21 + FinaSU + SUSFS + NoMount)
 
 on:
   workflow_dispatch:
