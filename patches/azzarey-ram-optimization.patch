@@ -1,0 +1,373 @@
+From 7853f4c1be7533ea3c05953cce38c117cc3ea889 Mon Sep 17 00:00:00 2001
+From: local <ram@local>
+Date: Sun, 13 Dec 2026 05:24:54 +0000
+Subject: [PATCH] mm: add kernel-side low-RAM auto profile for earth
+
+- enable PSI, cgroup freezer, and LZ4 crypto for zRAM
+- add mm/earth_lowram: switch swappiness/cache pressure when a
+  HoYoverse-style game is foreground, using no userspace/root
+- leave KSU, SUSFS, NoMount, and all root options untouched
+---
+ .github/workflows/azzareyx-kernel-build.yml |  41 +++++
+ README.md                                   |   1 +
+ docs/RAM-OPTIMIZATION.md                    |  92 ++++++++++++
+ patches/earth-ram-autotune.patch            | 156 ++++++++++++++++++++
+ 4 files changed, 290 insertions(+)
+ create mode 100644 docs/RAM-OPTIMIZATION.md
+ create mode 100644 patches/earth-ram-autotune.patch
+
+diff --git a/.github/workflows/azzareyx-kernel-build.yml b/.github/workflows/azzareyx-kernel-build.yml
+index 5176af6..2411aac 100644
+--- a/.github/workflows/azzareyx-kernel-build.yml
++++ b/.github/workflows/azzareyx-kernel-build.yml
+@@ -64,6 +64,7 @@ jobs:
+           cp patches/finasu-4.19.patch /tmp/ci/
+           cp patches/susfs-merged-kernel-side.patch /tmp/ci/
+           cp patches/fix-wlan-probe.patch /tmp/ci/
++          cp patches/earth-ram-autotune.patch /tmp/ci/
+ 
+       - name: Tentukan source
+         id: src
+@@ -135,6 +136,20 @@ jobs:
+           cp -a /tmp/earth-logs logs 2>/dev/null || true
+           exit $rc
+ 
++      - name: Patch low-RAM autotune (mm only)
++        run: |
++          mkdir -p logs
++          exec > >(tee -a logs/02a-lowram.txt) 2>&1
++          set -euo pipefail
++          if ! git apply --whitespace=nowarn /tmp/ci/earth-ram-autotune.patch; then
++            echo "auto-fix: git apply gagal, coba --3way"
++            git apply --3way --whitespace=nowarn /tmp/ci/earth-ram-autotune.patch
++          fi
++          test -f mm/earth_lowram.c
++          grep -q 'earth_lowram.o' mm/Makefile
++          echo "low-RAM autotune terpasang (mm/earth_lowram.c)"
++          echo "Tidak menyentuh KSU, SUSFS, atau NoMount."
++
+       - name: Patch SUSFS v2.4.0 + Inline Hooks
+         run: |
+           mkdir -p logs
+@@ -309,6 +324,20 @@ jobs:
+ 
+           make "${MAKE_ARGS[@]}" earth_defconfig
+ 
++          # RAM management. Tidak menyentuh opsi root/SUSFS/NoMount.
++          # PSI + MEMCG + freezer adalah stack memori Android standar.
++          # CRYPTO_LZ4 wajib supaya init.mt6768.rc berhasil set zram ke lz4.
++          RAM_ENABLE_OPTS="PSI CGROUP_FREEZER SWAP ZRAM ZSMALLOC CRYPTO_LZ4"
++          RAM_DISABLE_OPTS="PSI_DEFAULT_DISABLED"
++          for opt in $RAM_ENABLE_OPTS; do
++            sed -i "/^CONFIG_${opt}=/d; /^# CONFIG_${opt} is not set/d" out/.config
++            echo "CONFIG_${opt}=y" >> out/.config
++          done
++          for opt in $RAM_DISABLE_OPTS; do
++            sed -i "/^CONFIG_${opt}=/d; /^# CONFIG_${opt} is not set/d" out/.config
++            echo "# CONFIG_${opt} is not set" >> out/.config
++          done
++
+           ENABLE_OPTS="KSU KPROBES KALLSYMS KALLSYMS_ALL DEBUG_KERNEL EXT4_FS
+                        OVERLAY_FS TMPFS TMPFS_XATTR KSU_HOOK_SUSFS_INLINE NOMOUNT
+                        KSU_SUSFS KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT KSU_SUSFS_SUS_KSTAT
+@@ -339,6 +368,17 @@ jobs:
+             echo "::error::CONFIG_KSU_HOOK_TRACEPOINT seharusnya nonaktif"
+             exit 1
+           fi
++
++          for opt in PSI CGROUP_FREEZER SWAP ZRAM ZSMALLOC CRYPTO_LZ4; do
++            if ! grep -q "^CONFIG_${opt}=y" out/.config; then
++              echo "::error::CONFIG_${opt} tidak aktif di out/.config"
++              exit 1
++            fi
++          done
++          if grep -q "^CONFIG_PSI_DEFAULT_DISABLED=y" out/.config; then
++            echo "::error::PSI_DEFAULT_DISABLED seharusnya nonaktif"
++            exit 1
++          fi
+           grep -E "CONFIG_(KSU|KSU_SUSFS|NOMOUNT|KPROBES|KALLSYMS_ALL|EXT4_FS|OVERLAY_FS|THREAD_INFO_IN_TASK)=" out/.config || true
+ 
+           make "${MAKE_ARGS[@]}" INSTALL_HDR_PATH="$PWD/out/usr" headers_install
+@@ -479,6 +519,7 @@ jobs:
+             echo "| FinaSU | \`${FINASU_REF}\` |"
+             echo "| SUSFS | v2.4.0 + Inline hooks |"
+             echo "| NoMount | v2.3.1 (built-in) |"
++            echo "| RAM | PSI + freezer + zRAM LZ4 + auto-profile |"
+             echo "| Artifact | \`kernel-earth-${{ steps.vars.outputs.zip_name }}\` |"
+             echo ""
+             echo "Zip flashable lewat recovery (AnyKernel3, device: earth, boot A/B) + APK manager FinaSU."
+diff --git a/README.md b/README.md
+index dde29ab..e7e3785 100644
+--- a/README.md
++++ b/README.md
+@@ -11,6 +11,7 @@ A custom Linux 4.19 kernel for the Xiaomi Redmi 12C (codename: **earth**), based
+ - SUSFS v2.4.0 with inline hooks (backported)
+ - FinaSU v2.0.2 as root solution and manager
+ - NoMount v2.3.1 built into the kernel
++- RAM management: PSI + cgroup freezer, zRAM LZ4, and a kernel-side auto profile (multitasking ↔ gaming)
+ - Flashable AnyKernel3 zip
+ 
+ ## Installation
+diff --git a/docs/RAM-OPTIMIZATION.md b/docs/RAM-OPTIMIZATION.md
+new file mode 100644
+index 0000000..2efef27
+--- /dev/null
++++ b/docs/RAM-OPTIMIZATION.md
+@@ -0,0 +1,92 @@
++# RAM optimization
++
++Kernel: Redmi 12C (earth), MT6769, 4 GB, kernel 4.19 non-GKI.
++Tidak mengubah FinaSU, SUSFS, NoMount, atau opsi root apa pun.
++Tidak memakai modul Magisk.
++
++## Yang ditambahkan
++
++### 1. Config kernel (di workflow)
++
++| Config | Alasan |
++|---|---|
++| `CONFIG_PSI=y` | lmkd modern memakai pressure stall information, bukan LMK kernel |
++| `CONFIG_PSI_DEFAULT_DISABLED=n` | PSI langsung aktif sejak boot |
++| `CONFIG_CGROUP_FREEZER=y` | cached app freezer Android |
++| `CONFIG_CRYPTO_LZ4=y` | init.mt6768.rc menulis `lz4` ke zram; tanpa ini zram jatuh ke lzo |
++
++Tidak ada perubahan pada `KSU`, `SUSFS`, `NOMOUNT`, `KPROBES`, `KALLSYMS`,
++`DEBUG_KERNEL`, atau `KSU_HOOK_*`.
++
++### 2. Auto-profile di kernel
++
++`patches/earth-ram-autotune.patch` menambahkan `mm/earth_lowram.c` dan satu
++baris di `mm/Makefile`.
++
++Thread `earth_lowram` memindai proses tiap 20 detik:
++
++- proses dianggap game jika `comm` cocok prefix daftar game dan
++  `oom_score_adj <= 0` (foreground);
++- 2 kali cocok berturut-turut → profil gaming;
++- 3 kali tidak cocok berturut-turut → profil multitasking.
++
++Yang diubah:
++
++| Knob | Multitasking | Gaming |
++|---|---|---|
++| `vm_swappiness` | 100 | 130 |
++| `sysctl_vfs_cache_pressure` | 100 | 200 |
++
++Saat gaming, swap lebih agresif dipakai supaya lmkd tidak membunuh game
++foreground. Saat harian, swap dikembalikan normal supaya pindah app tetap cepat.
++
++Tidak butuh root manager, tidak butuh Magisk, dan berjalan sebelum/userspace
++tidak peduli ROM. Kalau kernel dipakai tanpa manager root, thread tetap jalan.
++
++## Yang sengaja TIDAK dilakukan
++
++- **MGLRU**: belum ada di 4.19 dan diminta belum disertakan. Rencana backport
++  ada di repo `redmi12c-kernel` terpisah.
++- **MEMCG**: tidak dipaksa. Kernel stock earth tidak memakainya, Android 16
++  tetap jalan tanpa itu, dan `CONFIG_MEMCG` menambah pointer per `struct page`
++  (sekitar 8 MB di RAM 4 GB) plus berisiko menggeser ABI module vendor.
++  Kalau mau bereksperimen, tambahkan sendiri lalu uji boot.
++- **Ubah ukuran zRAM**: `fstab.mt6768` ROM memakai `zramsize=55%` (~2,2 GB di
++  4 GB). Kernel tidak bisa mengganti fstab vendor. Ini tetap optimal untuk
++  mencegah OOM tanpa terlalu banyak thrash.
++- **Override `ro.lmk.*`**: property write-once milik userspace. Nilai default
++  Android 16 tetap dipakai supaya tidak ada tuning spekulatif.
++- **KSM**: dilewati. Android modern jarang menandai halaman sebagai
++  `MADV_MERGEABLE`, jadi manfaatnya kecil sedangkan scan KSM memakan CPU.
++- **THP always**: dilewati. Untuk 4 GB, `madvise` pun belum tentu menang.
++- **Overclock CPU/GPU**: G85 mudah throttling. Tidak sepadan.
++- **Mengunci frekuensi maksimum**: mempercepat panas, bukan mempercepat game.
++
++## Verifikasi
++
++Log kernel hanya ditulis saat profil berubah:
++
++```bash
++dmesg | grep earth_lowram
++```
++
++Di perangkat root-capable (FinaSU), jalankan dari shell manager root.
++Tanpa root, log kernel tidak bisa dibaca dari Android; ini konsekuensi dari
++pendekatan kernel-only.
++
++Cek nilai aktif:
++
++```bash
++cat /proc/sys/vm/swappiness
++cat /proc/sys/vm/vfs_cache_pressure
++cat /proc/pressure/memory
++cat /proc/swaps
++```
++
++## Ekspektasi realistis
++
++- Boot dan harian: PSI + freezer + LZ4 membuat manajemen memori lebih modern.
++- Gaming: profil otomatis mengurangi risiko game foreground dibunuh saat
++  memori menekan, terutama di transisi zone/cutscene.
++- Ini bukan jaminan HSR bebas crash di 4 GB. HSR minimum 4 GB, rekomendasi
++  6 GB. MGLRU adalah optimasi besar berikutnya, tapi belum disertakan.
+diff --git a/patches/earth-ram-autotune.patch b/patches/earth-ram-autotune.patch
+new file mode 100644
+index 0000000..833a654
+--- /dev/null
++++ b/patches/earth-ram-autotune.patch
+@@ -0,0 +1,156 @@
++diff --git a/mm/Makefile b/mm/Makefile
++index 23b6fb6..597ac24 100644
++--- a/mm/Makefile
+++++ b/mm/Makefile
++@@ -117,3 +117,5 @@ obj-$(CONFIG_HARDENED_USERCOPY) += usercopy.o
++ obj-$(CONFIG_PERCPU_STATS) += percpu-stats.o
++ obj-$(CONFIG_HMM) += hmm.o
++ obj-$(CONFIG_MEMFD_CREATE) += memfd.o
+++
+++obj-y += earth_lowram.o
++diff --git a/mm/earth_lowram.c b/mm/earth_lowram.c
++new file mode 100644
++index 0000000..9e32811
++--- /dev/null
+++++ b/mm/earth_lowram.c
++@@ -0,0 +1,140 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * earth_lowram.c - profile memori otomatis untuk Redmi 12C (earth, 4 GB).
+++ *
+++ * Thread ini memantau proses game yang sedang foreground lalu menyesuaikan
+++ * dua knob reclaim global:
+++ *   - vm_swappiness
+++ *   - sysctl_vfs_cache_pressure
+++ *
+++ * Tidak menyentuh root, SUSFS, NoMount, atau manajer root. Tidak butuh
+++ * userspace sama sekali.
+++ */
+++
+++#include <linux/kthread.h>
+++#include <linux/delay.h>
+++#include <linux/freezer.h>
+++#include <linux/init.h>
+++#include <linux/kernel.h>
+++#include <linux/sched.h>
+++#include <linux/sched/signal.h>
+++#include <linux/string.h>
+++#include <linux/swap.h>
+++
+++extern int vm_swappiness;
+++extern int sysctl_vfs_cache_pressure;
+++
+++#define EARTH_POLL_MS 20000
+++
+++/*
+++ * comm proses dibatasi 15 karakter (TASK_COMM_LEN - 1), jadi prefix yang
+++ * lebih panjang tetap cocok karena strncmp berhenti di NUL.
+++ */
+++static const char * const earth_game_prefixes[] = {
+++	"com.HoYoverse.",
+++	"com.miHoYo.",
+++	"com.tencent.tmg",
+++	"com.mobile.le",
+++	"com.garena.gam",
+++	"com.dts.freefir",
+++	"com.activision",
+++	"com.epicgames.",
+++	"com.riotgames.",
+++	"com.supercell.",
+++};
+++
+++static int earth_mode = -1;	/* -1 awal, 0 harian, 1 gaming */
+++
+++static bool earth_game_foreground(void)
+++{
+++	struct task_struct *p;
+++	bool found = false;
+++	int i;
+++
+++	rcu_read_lock();
+++	for_each_process(p) {
+++		int adj = 0;
+++
+++		task_lock(p);
+++		if (p->signal && !(p->flags & PF_EXITING))
+++			adj = p->signal->oom_score_adj;
+++		task_unlock(p);
+++
+++		if (adj > 0)
+++			continue;
+++
+++		for (i = 0; i < ARRAY_SIZE(earth_game_prefixes); i++) {
+++			if (!strncmp(p->comm, earth_game_prefixes[i],
+++				     strlen(earth_game_prefixes[i]))) {
+++				found = true;
+++				goto out;
+++			}
+++		}
+++	}
+++out:
+++	rcu_read_unlock();
+++	return found;
+++}
+++
+++static void earth_apply(bool gaming)
+++{
+++	if (gaming) {
+++		vm_swappiness = 130;
+++		sysctl_vfs_cache_pressure = 200;
+++	} else {
+++		vm_swappiness = 100;
+++		sysctl_vfs_cache_pressure = 100;
+++	}
+++
+++	pr_info("earth_lowram: profile=%s\n", gaming ? "gaming" : "multitask");
+++}
+++
+++static int earth_lowram_thread(void *unused)
+++{
+++	int hits = 0;
+++	int misses = 0;
+++
+++	set_freezable();
+++	pr_info("earth_lowram: autotune started\n");
+++
+++	while (!kthread_should_stop()) {
+++		if (earth_game_foreground()) {
+++			hits++;
+++			misses = 0;
+++			if (hits >= 2 && earth_mode != 1) {
+++				earth_mode = 1;
+++				earth_apply(true);
+++			}
+++		} else {
+++			misses++;
+++			hits = 0;
+++			if (misses >= 3 && earth_mode != 0) {
+++				earth_mode = 0;
+++				earth_apply(false);
+++			}
+++		}
+++
+++		try_to_freeze();
+++		msleep_interruptible(EARTH_POLL_MS);
+++	}
+++
+++	return 0;
+++}
+++
+++static int __init earth_lowram_init(void)
+++{
+++	struct task_struct *t;
+++
+++	/* Samakan dengan default ROM; thread hanya mengubah saat mode berganti. */
+++	vm_swappiness = 100;
+++	sysctl_vfs_cache_pressure = 100;
+++
+++	t = kthread_run(earth_lowram_thread, NULL, "earth_lowram");
+++	if (IS_ERR(t)) {
+++		pr_err("earth_lowram: gagal membuat kthread (%ld)\n", PTR_ERR(t));
+++		return 0;
+++	}
+++
+++	return 0;
+++}
+++late_initcall(earth_lowram_init);
+-- 
+2.43.0
+
