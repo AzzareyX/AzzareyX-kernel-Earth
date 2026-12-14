@@ -314,8 +314,9 @@ jobs:
                        KSU_SUSFS KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT KSU_SUSFS_SUS_KSTAT
                        KSU_SUSFS_SPOOF_UNAME KSU_SUSFS_ENABLE_LOG KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
                        KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG KSU_SUSFS_OPEN_REDIRECT
-                       KSU_SUSFS_SUS_MAP KSU_SUSFS_PRIORITY_UID_FILTER"
-          DISABLE_OPTS="KSU_HOOK_TRACEPOINT"
+                       KSU_SUSFS_SUS_MAP KSU_SUSFS_PRIORITY_UID_FILTER
+                       TCP_CONG_WESTWOOD DEFAULT_WESTWOOD"
+          DISABLE_OPTS="KSU_HOOK_TRACEPOINT DEFAULT_CUBIC"
 
           for opt in $ENABLE_OPTS; do
             sed -i "/^CONFIG_${opt}=/d; /^# CONFIG_${opt} is not set/d" out/.config
@@ -329,12 +330,16 @@ jobs:
           make "${MAKE_ARGS[@]}" olddefconfig
 
           for opt in KSU KPROBES KALLSYMS_ALL EXT4_FS OVERLAY_FS TMPFS_XATTR KSU_HOOK_SUSFS_INLINE \
-                     NOMOUNT KSU_SUSFS KSU_SUSFS_PRIORITY_UID_FILTER; do
+                     NOMOUNT KSU_SUSFS KSU_SUSFS_PRIORITY_UID_FILTER TCP_CONG_WESTWOOD DEFAULT_WESTWOOD; do
             if ! grep -q "^CONFIG_${opt}=y" out/.config; then
               echo "::error::CONFIG_${opt} tidak aktif di out/.config"
               exit 1
             fi
           done
+          if ! grep -q '^CONFIG_DEFAULT_TCP_CONG="westwood"' out/.config; then
+            echo "::error::Default TCP congestion control seharusnya westwood"
+            exit 1
+          fi
           if ! grep -q "^# CONFIG_KSU_HOOK_TRACEPOINT is not set" out/.config; then
             echo "::error::CONFIG_KSU_HOOK_TRACEPOINT seharusnya nonaktif"
             exit 1
