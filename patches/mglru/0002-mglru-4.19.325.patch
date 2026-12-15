@@ -866,10 +866,10 @@ index fab389a..8eb7d69 100644
  extern void tlb_gather_mmu(struct mmu_gather *tlb, struct mm_struct *mm,
  				unsigned long start, unsigned long end);
 diff --git a/include/linux/mmzone.h b/include/linux/mmzone.h
-index 6acc3b6..d9d594d 100644
+index 6acc3b6..1bb2a8f 100644
 --- a/include/linux/mmzone.h
 +++ b/include/linux/mmzone.h
-@@ -244,6 +244,218 @@ struct zone_reclaim_stat {
+@@ -244,6 +244,220 @@ struct zone_reclaim_stat {
  	unsigned long		recent_scanned[2];
  };
  
@@ -935,6 +935,8 @@ index 6acc3b6..d9d594d 100644
 +#define LRU_REFS_FLAGS		(BIT(PG_referenced) | BIT(PG_workingset))
 +
 +#ifdef CONFIG_LRU_GEN
++
++#define ANON_AND_FILE 2
 +
 +enum {
 +	LRU_GEN_ANON,
@@ -1088,7 +1090,7 @@ index 6acc3b6..d9d594d 100644
  struct lruvec {
  	struct list_head		lists[NR_LRU_LISTS];
  	struct zone_reclaim_stat	reclaim_stat;
-@@ -251,6 +463,12 @@ struct lruvec {
+@@ -251,6 +465,12 @@ struct lruvec {
  	atomic_long_t			inactive_age;
  	/* Refaults at the time of last reclaim cycle */
  	unsigned long			refaults;
@@ -1101,7 +1103,7 @@ index 6acc3b6..d9d594d 100644
  #ifdef CONFIG_MEMCG
  	struct pglist_data *pgdat;
  #endif
-@@ -728,6 +946,11 @@ typedef struct pglist_data {
+@@ -728,6 +948,11 @@ typedef struct pglist_data {
  
  	unsigned long		flags;
  
