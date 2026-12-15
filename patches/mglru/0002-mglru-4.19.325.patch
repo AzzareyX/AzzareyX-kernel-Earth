@@ -1128,7 +1128,7 @@ index 326744b..eb8de99 100644
  #define nr_online_nodes		1
  
 diff --git a/include/linux/page-flags-layout.h b/include/linux/page-flags-layout.h
-index 7128373..0007bb8 100644
+index 7128373..aabe083 100644
 --- a/include/linux/page-flags-layout.h
 +++ b/include/linux/page-flags-layout.h
 @@ -56,7 +56,8 @@
@@ -1141,16 +1141,10 @@ index 7128373..0007bb8 100644
  #define NODES_WIDTH		NODES_SHIFT
  #else
  #ifdef CONFIG_SPARSEMEM_VMEMMAP
-@@ -77,22 +78,21 @@
- #define LAST_CPUPID_SHIFT 0
+@@ -83,16 +84,18 @@
+ #define KASAN_TAG_WIDTH 0
  #endif
  
--#ifdef CONFIG_KASAN_SW_TAGS
--#define KASAN_TAG_WIDTH 8
--#else
--#define KASAN_TAG_WIDTH 0
--#endif
--
 -#if SECTIONS_WIDTH+ZONES_WIDTH+NODES_SHIFT+LAST_CPUPID_SHIFT+KASAN_TAG_WIDTH \
 -	<= BITS_PER_LONG - NR_PAGEFLAGS
 +#if SECTIONS_WIDTH+ZONES_WIDTH+NODES_WIDTH+LRU_GEN_WIDTH+LRU_REFS_WIDTH+ \
@@ -1164,13 +1158,10 @@ index 7128373..0007bb8 100644
 -	> BITS_PER_LONG - NR_PAGEFLAGS
 -#error "Not enough bits in page flags"
 +#ifdef CONFIG_KASAN_SW_TAGS
-+#define KASAN_TAG_WIDTH 8
 +#if SECTIONS_WIDTH+ZONES_WIDTH+NODES_WIDTH+LRU_GEN_WIDTH+LRU_REFS_WIDTH+ \
 +	KASAN_TAG_WIDTH + LAST_CPUPID_WIDTH > BITS_PER_LONG - NR_PAGEFLAGS
 +#error "KASAN: not enough bits in page flags for tag"
 +#endif
-+#else
-+#define KASAN_TAG_WIDTH 0
  #endif
  
  /*
@@ -1803,7 +1794,7 @@ index 4986541..905bdc2 100644
  		mmap_read_lock(mm);
  		lock_page(page);
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index ce0c8c1..95cbc57 100644
+index ce0c8c1..20accbf 100644
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
 @@ -50,6 +50,10 @@
@@ -1869,16 +1860,23 @@ index ce0c8c1..95cbc57 100644
  		/* Double the slab pressure for mapped and swapcache pages */
  		if ((page_mapped(page) || PageSwapCache(page)) &&
  		    !(PageAnon(page) && !PageSwapBacked(page)))
-@@ -2549,262 +2568,2909 @@ out:
+@@ -2549,259 +2568,2917 @@ out:
  static int scan_anon_priority = 4;
  module_param_named(scan_anon_prio, scan_anon_priority, int, 0644);
  #endif
--/*
++
++#ifdef CONFIG_LRU_GEN
++
+ /*
 - * This is a basic per-node page freer.  Used by both kswapd and direct reclaim.
-- */
++ * 4.19 earth tidak punya API arch_has_hw_pte_young(). Arm64 di tree ini
++ * juga tidak memakai hardware access flag, jadi fallback-nya false.
+  */
 -static void shrink_node_memcg(struct pglist_data *pgdat, struct mem_cgroup *memcg,
 -			      struct scan_control *sc, unsigned long *lru_pages)
--{
++#ifndef arch_has_hw_pte_young
++static inline bool arch_has_hw_pte_young(void)
+ {
 -	struct lruvec *lruvec = mem_cgroup_lruvec(pgdat, memcg);
 -	unsigned long nr[NR_LRU_LISTS];
 -	unsigned long targets[NR_LRU_LISTS];
@@ -1888,9 +1886,11 @@ index ce0c8c1..95cbc57 100644
 -	unsigned long nr_to_reclaim = sc->nr_to_reclaim;
 -	struct blk_plug plug;
 -	bool scan_adjusted;
- 
+-
 -	get_scan_count(lruvec, memcg, sc, nr, lru_pages);
-+#ifdef CONFIG_LRU_GEN
++	return false;
++}
++#endif
  
 -	/* Record the original scan target for proportional adjustments later */
 -	memcpy(targets, nr, sizeof(nr));
@@ -2245,9 +2245,6 @@ index ce0c8c1..95cbc57 100644
 +	spin_lock(&mm_list->lock);
  
 -		memcg = mem_cgroup_iter(root, NULL, &reclaim);
--		do {
--			unsigned long lru_pages;
--			unsigned long reclaimed;
 +	for_each_node(nid) {
 +		struct lruvec *lruvec = get_lruvec(memcg, nid);
 +
@@ -4987,13 +4984,10 @@ index ce0c8c1..95cbc57 100644
 +		nr_scanned = sc->nr_scanned;
 +
 +		memcg = mem_cgroup_iter(root, NULL, &reclaim);
-+		do {
-+			unsigned long lru_pages;
-+			unsigned long reclaimed;
- 			unsigned long scanned;
- 
- 			/*
-@@ -3090,6 +5756,9 @@ static void snapshot_refaults(struct mem_cgroup *root_memcg, pg_data_t *pgdat)
+ 		do {
+ 			unsigned long lru_pages;
+ 			unsigned long reclaimed;
+@@ -3090,6 +5767,9 @@ static void snapshot_refaults(struct mem_cgroup *root_memcg, pg_data_t *pgdat)
  {
  	struct mem_cgroup *memcg;
  
@@ -5003,7 +4997,7 @@ index ce0c8c1..95cbc57 100644
  	memcg = mem_cgroup_iter(root_memcg, NULL, NULL);
  	do {
  		unsigned long refaults;
-@@ -3452,6 +6121,11 @@ static void age_active_anon(struct pglist_data *pgdat,
+@@ -3452,6 +6132,11 @@ static void age_active_anon(struct pglist_data *pgdat,
  {
  	struct mem_cgroup *memcg;
  
@@ -5015,7 +5009,7 @@ index ce0c8c1..95cbc57 100644
  	if (!total_swap_pages)
  		return;
  
-@@ -3981,7 +6655,7 @@ void wakeup_kswapd(struct zone *zone, gfp_t gfp_flags, int order,
+@@ -3981,7 +6666,7 @@ void wakeup_kswapd(struct zone *zone, gfp_t gfp_flags, int order,
   */
  unsigned long shrink_all_memory(unsigned long nr_to_reclaim)
  {
@@ -5024,7 +5018,7 @@ index ce0c8c1..95cbc57 100644
  	struct scan_control sc = {
  		.nr_to_reclaim = nr_to_reclaim,
  		.gfp_mask = GFP_HIGHUSER_MOVABLE,
-@@ -4169,7 +6843,7 @@ static int __node_reclaim(struct pglist_data *pgdat, gfp_t gfp_mask, unsigned in
+@@ -4169,7 +6854,7 @@ static int __node_reclaim(struct pglist_data *pgdat, gfp_t gfp_mask, unsigned in
  	/* Minimum pages needed in order to stay on node */
  	const unsigned long nr_pages = 1 << order;
  	struct task_struct *p = current;
