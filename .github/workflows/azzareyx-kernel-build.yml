@@ -174,6 +174,23 @@ jobs:
           git -C FinaSU apply --check /tmp/ci/finasu-4.19.patch
           git -C FinaSU apply /tmp/ci/finasu-4.19.patch
 
+          # Tambahkan dispatch CMD_SUSFS_SET_SUS_PATH_UID_FILTER (0x55554) yang belum
+          # ada di FinaSU, agar fitur sus_path_uid_filter bisa dipanggil dari userspace.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('FinaSU/kernel/extension/susfs.c')
+          s = p.read_text()
+          if 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER' in s:
+              print('dispatch sus_path_uid_filter sudah ada, dilewati')
+          else:
+              anchor = '    case CMD_SUSFS_ADD_SUS_PATH_LOOP:\n        susfs_add_sus_path_loop(arg);\n        return 0;\n'
+              add = '    case CMD_SUSFS_SET_SUS_PATH_UID_FILTER:\n        susfs_set_sus_path_uid_filter(arg);\n        return 0;\n'
+              assert anchor in s, 'anchor ADD_SUS_PATH_LOOP tidak ditemukan'
+              p.write_text(s.replace(anchor, anchor + add, 1))
+              print('dispatch sus_path_uid_filter ditambahkan ke FinaSU')
+          PY
+          grep -q 'case CMD_SUSFS_SET_SUS_PATH_UID_FILTER' FinaSU/kernel/extension/susfs.c
+
           sh ./FinaSU/kernel/setup.sh --dir "$PWD/FinaSU"
 
           test -L drivers/kernelsu
