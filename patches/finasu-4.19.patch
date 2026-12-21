@@ -1,5 +1,5 @@
 diff --git a/kernel/core/init.c b/kernel/core/init.c
-index e20383c0..f5e712ab 100644
+index e20383c..f5e712a 100644
 --- a/kernel/core/init.c
 +++ b/kernel/core/init.c
 @@ -339,9 +339,11 @@ module_exit(kernelsu_exit);
@@ -15,7 +15,7 @@ index e20383c0..f5e712ab 100644
  #endif
 +#endif
 diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c
-index 38d58355..59f87b24 100644
+index 38d5835..59f87b2 100644
 --- a/kernel/feature/kernel_umount.c
 +++ b/kernel/feature/kernel_umount.c
 @@ -1,3 +1,4 @@
@@ -42,7 +42,7 @@ index 38d58355..59f87b24 100644
  static void ksu_umount_mnt(struct path *path, int flags)
  {
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index c504ad6a..a40f4bc1 100644
+index c504ad6..a40f4bc 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -1,3 +1,32 @@
@@ -130,7 +130,7 @@ index c504ad6a..a40f4bc1 100644
  }
 +#endif // LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
 diff --git a/kernel/hook/arm64/patch_memory.c b/kernel/hook/arm64/patch_memory.c
-index 185557c4..2ece4e44 100644
+index 185557c..2ece4e4 100644
 --- a/kernel/hook/arm64/patch_memory.c
 +++ b/kernel/hook/arm64/patch_memory.c
 @@ -135,7 +135,7 @@ static int ksu_patch_text_nosync(void *dst, void *src, size_t len, int flags)
@@ -143,7 +143,7 @@ index 185557c4..2ece4e44 100644
      clear_fixmap(FIX_TEXT_POKE0);
  
 diff --git a/kernel/hook/lsm_hook.c b/kernel/hook/lsm_hook.c
-index 4598c6bc..bafc33bb 100644
+index 4598c6b..bafc33b 100644
 --- a/kernel/hook/lsm_hook.c
 +++ b/kernel/hook/lsm_hook.c
 @@ -1,3 +1,4 @@
@@ -152,7 +152,7 @@ index 4598c6bc..bafc33bb 100644
  #include <linux/errno.h>
  #include <linux/kallsyms.h>
 diff --git a/kernel/hook/patch_memory.h b/kernel/hook/patch_memory.h
-index 0814d5f5..ce7437ba 100644
+index 0814d5f..ce7437b 100644
 --- a/kernel/hook/patch_memory.h
 +++ b/kernel/hook/patch_memory.h
 @@ -1,3 +1,4 @@
@@ -161,7 +161,7 @@ index 0814d5f5..ce7437ba 100644
  /*
   * Copyright (C) 2023 bmax121. All Rights Reserved.
 diff --git a/kernel/hook/riscv64/patch_memory.c b/kernel/hook/riscv64/patch_memory.c
-index f10b925f..a5bd5be4 100644
+index f10b925..a5bd5be 100644
 --- a/kernel/hook/riscv64/patch_memory.c
 +++ b/kernel/hook/riscv64/patch_memory.c
 @@ -102,7 +102,7 @@ static int write_patch(struct patch_info *info)
@@ -174,20 +174,20 @@ index f10b925f..a5bd5be4 100644
          if (err)
              return err;
 diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manager.c
-index 3ae74a2a..c6f64ba7 100644
+index 5562249..f50d7ed 100644
 --- a/kernel/hook/syscall_hook_manager.c
 +++ b/kernel/hook/syscall_hook_manager.c
-@@ -186,7 +186,7 @@ int __init ksu_syscall_hook_manager_init(void)
-         ret = err;
+@@ -240,7 +240,7 @@ static int __init ksu_register_sys_enter(void)
  
- #ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
--    err = register_trace_prio_sys_enter(ksu_sys_enter_handler, NULL, INT_MIN);
-+    err = register_trace_sys_enter(ksu_sys_enter_handler, NULL);
- #ifndef CONFIG_KRETPROBES
-     ksu_mark_running_process_locked();
- #endif
+     init_tp_probes();
+     ksu_mark_running_process();
+-    ret = register_trace_prio_sys_enter(ksu_sys_enter_handler, NULL, INT_MIN);
++    ret = register_trace_sys_enter(ksu_sys_enter_handler, NULL);
+     if (ret) {
+         pr_err("hook_manager: failed to register sys_enter tracepoint: %d\n", ret);
+         remove_tp_probes();
 diff --git a/kernel/hook/x86_64/patch_memory.c b/kernel/hook/x86_64/patch_memory.c
-index 816b4a08..6bd4adf1 100644
+index 816b4a0..6bd4adf 100644
 --- a/kernel/hook/x86_64/patch_memory.c
 +++ b/kernel/hook/x86_64/patch_memory.c
 @@ -128,7 +128,7 @@ static int ksu_patch_text_nosync(void *dst, void *src, size_t len, int flags)
@@ -200,7 +200,7 @@ index 816b4a08..6bd4adf1 100644
      clear_fixmap(FIX_BTMAP_BEGIN);
  
 diff --git a/kernel/hook/x86_64/syscall_hook.c b/kernel/hook/x86_64/syscall_hook.c
-index 75ccd4a2..ce34739b 100644
+index 75ccd4a..ce34739 100644
 --- a/kernel/hook/x86_64/syscall_hook.c
 +++ b/kernel/hook/x86_64/syscall_hook.c
 @@ -1,3 +1,4 @@
@@ -209,7 +209,7 @@ index 75ccd4a2..ce34739b 100644
  
  #include "../syscall_hook.h"
 diff --git a/kernel/infra/file_wrapper.c b/kernel/infra/file_wrapper.c
-index d23a4653..93cbd834 100644
+index d23a465..93cbd83 100644
 --- a/kernel/infra/file_wrapper.c
 +++ b/kernel/infra/file_wrapper.c
 @@ -94,7 +94,7 @@ static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, un
@@ -258,7 +258,7 @@ index d23a4653..93cbd834 100644
  
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
 diff --git a/kernel/infra/seccomp_cache.c b/kernel/infra/seccomp_cache.c
-index a9d2b634..6f00512b 100644
+index a9d2b63..6f00512 100644
 --- a/kernel/infra/seccomp_cache.c
 +++ b/kernel/infra/seccomp_cache.c
 @@ -1,4 +1,23 @@
@@ -291,7 +291,7 @@ index a9d2b634..6f00512b 100644
  }
 +#endif // LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
 diff --git a/kernel/infra/su_mount_ns.c b/kernel/infra/su_mount_ns.c
-index 5f6551bc..87674524 100644
+index 5f6551b..8767452 100644
 --- a/kernel/infra/su_mount_ns.c
 +++ b/kernel/infra/su_mount_ns.c
 @@ -12,8 +12,9 @@
@@ -335,7 +335,7 @@ index 5f6551bc..87674524 100644
  
      if (pm_ret < 0) {
 diff --git a/kernel/manager/dynamic_manager.c b/kernel/manager/dynamic_manager.c
-index 8c613cb6..2b81eae3 100644
+index 6468857..356bfe4 100644
 --- a/kernel/manager/dynamic_manager.c
 +++ b/kernel/manager/dynamic_manager.c
 @@ -9,6 +9,7 @@
@@ -346,7 +346,7 @@ index 8c613cb6..2b81eae3 100644
  #include <linux/slab.h>
  #include <linux/string.h>
  #include <linux/task_work.h>
-@@ -637,7 +638,7 @@ void ksu_dynamic_manager_persist(void)
+@@ -735,7 +736,7 @@ void ksu_dynamic_manager_persist(void)
          goto put_task;
      }
      cb->func = do_persist_dynamic_manager;
@@ -356,7 +356,7 @@ index 8c613cb6..2b81eae3 100644
          pr_warn("dynamic_manager: add task_work failed\n");
      }
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
-index e3f3a022..9d1e14fb 100644
+index e3f3a02..9d1e14f 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
 @@ -53,7 +53,7 @@ static void ksu_defer_track_throne(void)
@@ -409,7 +409,7 @@ index e3f3a022..9d1e14fb 100644
  };
  
 diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
-index 0aa3c5f6..7e058ff9 100644
+index 0aa3c5f..7e058ff 100644
 --- a/kernel/policy/allowlist.c
 +++ b/kernel/policy/allowlist.c
 @@ -1,4 +1,6 @@
@@ -437,7 +437,7 @@ index 0aa3c5f6..7e058ff9 100644
          pr_warn("save_allow_list add task_work failed\n");
      }
 diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
-index 10d03262..f22f9307 100644
+index ae8b84d..c463b15 100644
 --- a/kernel/policy/app_profile.c
 +++ b/kernel/policy/app_profile.c
 @@ -79,6 +79,7 @@ static bool has_call_to_spin_lock = false;
@@ -475,7 +475,7 @@ index 10d03262..f22f9307 100644
  
  int escape_with_root_profile(void)
 diff --git a/kernel/preinit/runner/nolibc/sys.h b/kernel/preinit/runner/nolibc/sys.h
-index c5564f57..9bea3dcb 100644
+index c5564f5..9bea3dc 100644
 --- a/kernel/preinit/runner/nolibc/sys.h
 +++ b/kernel/preinit/runner/nolibc/sys.h
 @@ -353,6 +353,7 @@ pid_t sys_vfork(void)
@@ -498,7 +498,7 @@ index c5564f57..9bea3dcb 100644
  }
  #endif
 diff --git a/kernel/preinit/runner/nolibc/sys/mount.h b/kernel/preinit/runner/nolibc/sys/mount.h
-index e39ec02e..441fc5df 100644
+index e39ec02..441fc5d 100644
 --- a/kernel/preinit/runner/nolibc/sys/mount.h
 +++ b/kernel/preinit/runner/nolibc/sys/mount.h
 @@ -12,7 +12,15 @@
@@ -519,7 +519,7 @@ index e39ec02e..441fc5df 100644
  /*
   * int mount(const char *source, const char *target,
 diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
-index b741a97b..5c7f7f50 100644
+index b741a97..5c7f7f5 100644
 --- a/kernel/runtime/ksud_integration.c
 +++ b/kernel/runtime/ksud_integration.c
 @@ -655,10 +655,10 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
@@ -536,7 +536,7 @@ index b741a97b..5c7f7f50 100644
              } else {
                  pr_err("add rc len failed: statbuf 0x%lx", (unsigned long)st_size_ptr);
 diff --git a/kernel/selinux/inode.c b/kernel/selinux/inode.c
-index 1aa11cc1..ccd22124 100644
+index 1aa11cc..ccd2212 100644
 --- a/kernel/selinux/inode.c
 +++ b/kernel/selinux/inode.c
 @@ -1,3 +1,4 @@
@@ -563,7 +563,7 @@ index 1aa11cc1..ccd22124 100644
          return ret;
      if (offset < 0 || offset % __alignof__(struct superblock_security_struct))
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 569ab15c..1df7a4bf 100644
+index 569ab15..1df7a4b 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
 @@ -1,6 +1,7 @@
@@ -814,7 +814,7 @@ index 569ab15c..1df7a4bf 100644
      kvfree(payload);
  
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
-index 79fcad78..7f137ac6 100644
+index 79fcad7..7f137ac 100644
 --- a/kernel/selinux/selinux.c
 +++ b/kernel/selinux/selinux.c
 @@ -1,3 +1,4 @@
@@ -823,7 +823,7 @@ index 79fcad78..7f137ac6 100644
  #include "linux/cred.h"
  #include "linux/sched.h"
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 569a0032..37b573c4 100644
+index 569a003..37b573c 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
 @@ -5,6 +5,7 @@
@@ -1109,7 +1109,7 @@ index 569a0032..37b573c4 100644
  }
 +#endif
 diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
-index 57b2b822..bb9e16ff 100644
+index 57b2b82..bb9e16f 100644
 --- a/kernel/sulog/event.c
 +++ b/kernel/sulog/event.c
 @@ -1,15 +1,19 @@
@@ -1134,7 +1134,7 @@ index 57b2b822..bb9e16ff 100644
  #include <linux/mm.h>
  #endif
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index 715df2cc..3c2afcb3 100644
+index 83927fd..f4f04d7 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
 @@ -3,6 +3,8 @@
@@ -1147,7 +1147,7 @@ index 715df2cc..3c2afcb3 100644
  #include <linux/slab.h>
  #include <linux/uaccess.h>
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index 8624a8ee..fabf6491 100644
+index 8624a8e..fabf649 100644
 --- a/kernel/supercall/supercall.c
 +++ b/kernel/supercall/supercall.c
 @@ -131,7 +131,7 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
