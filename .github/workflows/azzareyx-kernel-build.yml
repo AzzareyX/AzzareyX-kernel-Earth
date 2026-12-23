@@ -26,7 +26,7 @@ on:
       finasu_ref:
         description: "Tag release FinaSU (harus cocok dengan signature manager)"
         required: false
-        default: "v2.1.0"
+        default: "v2.1.1"
       nomount_ref:
         description: "Tag release NoMount (maxsteeel/nomount)"
         required: false
@@ -49,12 +49,12 @@ jobs:
     timeout-minutes: 300
 
     env:
-      FINASU_REF: ${{ inputs.finasu_ref || 'v2.1.0' }}
+      FINASU_REF: ${{ inputs.finasu_ref || 'v2.1.1' }}
       NOMOUNT_REF: ${{ inputs.nomount_ref || 'v2.4.0' }}
       CIP_TAG: ${{ inputs.cip_tag || 'v4.19.325-cip137' }}
       ST_TAG: ${{ inputs.st_tag || 'v4.19-st21' }}
       REFERENCE_REF: ${{ inputs.reference_ref || 'lineage-24.0' }}
-      # Sertifikat signing APK manager FinaSU v2.1.0 (sama dengan v2.0.2, CN=FolkSU).
+      # Sertifikat signing APK manager FinaSU v2.1.1 (sama dengan v2.1.0/v2.0.2, CN=FolkSU).
       KSU_EXPECTED_SIZE: "0x02cc"
       KSU_EXPECTED_HASH: "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
 
@@ -169,8 +169,8 @@ jobs:
           mkdir -p logs
           exec > >(tee -a logs/04-finasu.txt) 2>&1
           set -euo pipefail
-          if [ "$FINASU_REF" != "v2.1.0" ]; then
-            echo "::warning::Signature manager di-bake untuk FinaSU v2.1.0; sesuaikan KSU_EXPECTED_SIZE/HASH untuk $FINASU_REF"
+          if [ "$FINASU_REF" != "v2.1.1" ]; then
+            echo "::warning::Signature manager di-bake untuk FinaSU v2.1.1; sesuaikan KSU_EXPECTED_SIZE/HASH untuk $FINASU_REF"
           fi
 
           git clone https://github.com/LyraVoid/FinaSU.git FinaSU
