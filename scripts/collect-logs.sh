@@ -15,7 +15,8 @@ set -uo pipefail
   echo "kernel_ref = ${KERNEL_REF:-lineage-23.2}"
   echo "cip_tag    = ${CIP_TAG:-v4.19.325-cip137}"
   echo "st_tag     = ${ST_TAG:-v4.19-st21}"
-  echo "finasu_ref = ${FINASU_REF:-v2.1.1}"
+  echo "finasu_ref = ${FINASU_REF:-v2.2.3}"
+  echo "nomount_ref = ${NOMOUNT_REF:-v2.4.1}"
   echo "reference_ref = ${REFERENCE_REF:-lineage-24.0}"
   echo "force_take_theirs = ${FORCE_TAKE_THEIRS:-0}"
 
