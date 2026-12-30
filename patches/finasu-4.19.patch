@@ -1,8 +1,8 @@
 diff --git a/kernel/core/init.c b/kernel/core/init.c
-index e20383c..f5e712a 100644
+index 50c87c6..9845b0d 100644
 --- a/kernel/core/init.c
 +++ b/kernel/core/init.c
-@@ -339,9 +339,11 @@ module_exit(kernelsu_exit);
+@@ -342,9 +342,11 @@ module_exit(kernelsu_exit);
  MODULE_LICENSE("GPL");
  MODULE_AUTHOR("weishu");
  MODULE_DESCRIPTION("Android KernelSU");
@@ -14,6 +14,20 @@ index e20383c..f5e712a 100644
  MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
  #endif
 +#endif
+diff --git a/kernel/extension/susfs.c b/kernel/extension/susfs.c
+index d533503..caf3128 100644
+--- a/kernel/extension/susfs.c
++++ b/kernel/extension/susfs.c
+@@ -246,6 +246,9 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
+     case CMD_SUSFS_ADD_SUS_PATH_LOOP:
+         susfs_add_sus_path_loop(arg);
+         return 0;
++    case CMD_SUSFS_SET_SUS_PATH_UID_FILTER:
++        susfs_set_sus_path_uid_filter(arg);
++        return 0;
+ #endif
+ #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+     case CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS:
 diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c
 index 38d5835..59f87b2 100644
 --- a/kernel/feature/kernel_umount.c
@@ -42,7 +56,7 @@ index 38d5835..59f87b2 100644
  static void ksu_umount_mnt(struct path *path, int flags)
  {
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index c504ad6..a40f4bc 100644
+index a6bc721..96158f0 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -1,3 +1,32 @@
@@ -78,7 +92,7 @@ index c504ad6..a40f4bc 100644
  #include "selinux_hide.h"
  #include "infra/symbol_resolver.h"
  #include "linux/jump_label.h"
-@@ -1158,6 +1187,7 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
+@@ -1433,6 +1462,7 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
      return 0;
  }
  
@@ -86,7 +100,7 @@ index c504ad6..a40f4bc 100644
  static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, struct sidtab_entry *entry,
                                    char **scontext, u32 *scontext_len)
  {
-@@ -1171,13 +1201,25 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
+@@ -1446,13 +1476,25 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
          sidtab_sid2str_put(sidtab, entry, *scontext, *scontext_len);
      return rc;
  }
@@ -112,7 +126,7 @@ index c504ad6..a40f4bc 100644
      int rc = 0;
  
      if (scontext)
-@@ -1190,7 +1232,11 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -1465,7 +1507,11 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
      sidtab = policy->sidtab;
  
      // removed: force
@@ -124,7 +138,7 @@ index c504ad6..a40f4bc 100644
      if (!entry) {
          pr_err("SELinux: %s:  unrecognized SID %d\n", __func__, sid);
          rc = -EINVAL;
-@@ -1592,3 +1638,4 @@ allow:
+@@ -1918,3 +1964,4 @@ allow:
      avd->allowed = 0xffffffff;
      goto out;
  }
@@ -143,7 +157,7 @@ index 185557c..2ece4e4 100644
      clear_fixmap(FIX_TEXT_POKE0);
  
 diff --git a/kernel/hook/lsm_hook.c b/kernel/hook/lsm_hook.c
-index 4598c6b..bafc33b 100644
+index ed6e168..187193a 100644
 --- a/kernel/hook/lsm_hook.c
 +++ b/kernel/hook/lsm_hook.c
 @@ -1,3 +1,4 @@
@@ -563,7 +577,7 @@ index 1aa11cc..ccd2212 100644
          return ret;
      if (offset < 0 || offset % __alignof__(struct superblock_security_struct))
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 569ab15..1df7a4b 100644
+index 134c75c..cf7229a 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
 @@ -1,6 +1,7 @@
@@ -633,7 +647,7 @@ index 569ab15..1df7a4b 100644
 -
 -#if !defined(CONFIG_KSU_SUSFS) || !defined(KSU_SUSFS_HAS_TYPE_REGISTRATION)
 -    pol->latest_granting = old_pol->latest_granting + 1;
--    if (!ksu_set_original_types(db, &old_pol->policydb, pol->latest_granting))
+-    if (!ksu_set_original_types(db, backup_sepolicy ? &backup_sepolicy->policydb : NULL, pol->latest_granting))
 -        pr_warn("failed to save original type metadata, use backup lookups\n");
 -#endif
 -
@@ -707,7 +721,7 @@ index 569ab15..1df7a4b 100644
 +
 +#if !defined(CONFIG_KSU_SUSFS) || !defined(KSU_SUSFS_HAS_TYPE_REGISTRATION)
 +    pol->latest_granting = old_pol->latest_granting + 1;
-+    if (!ksu_set_original_types(db, &old_pol->policydb, pol->latest_granting))
++    if (!ksu_set_original_types(db, backup_sepolicy ? &backup_sepolicy->policydb : NULL, pol->latest_granting))
 +        pr_warn("failed to save original type metadata, use backup lookups\n");
 +#endif
 +
@@ -823,7 +837,7 @@ index 79fcad7..7f137ac 100644
  #include "linux/cred.h"
  #include "linux/sched.h"
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 569a003..37b573c 100644
+index e5da260..6efb2ef 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
 @@ -5,6 +5,7 @@
@@ -832,9 +846,25 @@ index 569a003..37b573c 100644
  #include <linux/gfp.h>
 +#include <linux/mm.h>
  #include <linux/printk.h>
- #include <linux/slab.h>
- #include <linux/version.h>
-@@ -155,6 +156,14 @@ static bool is_redundant_avtab_node(struct avtab_node *node)
+ #include <linux/rcupdate.h>
+ #include <linux/seqlock.h>
+@@ -61,6 +62,7 @@ static void add_typeattribute_raw(struct policydb *db, struct type_datum *type,
+ 
+ static bool add_typeattribute(struct policydb *db, const char *type, const char *attr);
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+ static DEFINE_SEQLOCK(ksu_original_types_lock);
+ static const struct policydb *ksu_original_types_policy;
+ static const struct policydb *ksu_original_types_backup;
+@@ -69,6 +71,7 @@ static u32 ksu_original_types_generation;
+ static const struct policydb *ksu_incompatible_types_policy;
+ static u32 ksu_incompatible_types_generation;
+ static u32 ksu_original_types_watermark;
++#endif
+ 
+ //////////////////////////////////////////////////////
+ // Implementation
+@@ -163,6 +166,14 @@ static bool is_redundant_avtab_node(struct avtab_node *node)
      return node->datum.u.data == 0U;
  }
  
@@ -849,7 +879,7 @@ index 569a003..37b573c 100644
  static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
  {
      int i;
-@@ -172,14 +181,14 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
+@@ -180,14 +191,14 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
  
      for (i = 0; i < db->te_avtab.nslot; i++) {
          prev = NULL;
@@ -866,7 +896,7 @@ index 569a003..37b573c 100644
  
              if (db->te_avtab.nel > 0)
                  db->te_avtab.nel--;
-@@ -192,7 +201,7 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
+@@ -200,7 +211,7 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
                  // data is u32
                  shrink_size += sizeof(n->datum.u.data);
              n->next = NULL;
@@ -875,7 +905,7 @@ index 569a003..37b573c 100644
              removed.nel = 1;
              avtab_destroy(&removed);
              if (db->len >= shrink_size)
-@@ -556,8 +565,10 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
+@@ -564,8 +575,10 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
  {
      struct type_datum *src, *tgt, *def;
      struct class_datum *cls;
@@ -886,7 +916,7 @@ index 569a003..37b573c 100644
  
      src = symtab_search(&db->p_types, s);
      if (src == NULL) {
-@@ -580,6 +591,7 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
+@@ -588,6 +601,7 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
          return false;
      }
  
@@ -894,7 +924,7 @@ index 569a003..37b573c 100644
      struct filename_trans_key key;
      key.ttype = tgt->value;
      key.tclass = cls->value;
-@@ -637,6 +649,39 @@ free_trans:
+@@ -645,6 +659,39 @@ free_trans:
      kfree(trans);
  out:
      return false;
@@ -934,7 +964,7 @@ index 569a003..37b573c 100644
  }
  
  static bool add_genfscon(struct policydb *db, const char *fs_name, const char *path, const char *context)
-@@ -678,7 +723,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -686,7 +733,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
      }
  
      u32 value = ++db->p_types.nprim;
@@ -943,7 +973,7 @@ index 569a003..37b573c 100644
      if (!type) {
          pr_err("add_type: alloc type_datum failed.\n");
          return false;
-@@ -688,7 +733,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -696,7 +743,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
      type->value = value;
      type->attribute = attr;
  
@@ -952,7 +982,7 @@ index 569a003..37b573c 100644
      if (!key) {
          pr_err("add_type: alloc key failed.\n");
          return false;
-@@ -699,6 +744,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -707,6 +754,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
          return false;
      }
  
@@ -960,7 +990,7 @@ index 569a003..37b573c 100644
      struct ebitmap *new_type_attr_map_array =
          ksu_kvrealloc(db->type_attr_map_array, value * sizeof(struct ebitmap), (value - 1) * sizeof(struct ebitmap));
  
-@@ -741,6 +787,122 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -749,6 +797,122 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
      susfs_add_sus_type(type_name, type->value);
  #endif
      return true;
@@ -1083,7 +1113,7 @@ index 569a003..37b573c 100644
  }
  
  static bool set_type_state(struct policydb *db, const char *type_name, bool permissive)
-@@ -770,7 +932,11 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
+@@ -778,7 +942,11 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
  
  static void add_typeattribute_raw(struct policydb *db, struct type_datum *type, struct type_datum *attr)
  {
@@ -1095,15 +1125,47 @@ index 569a003..37b573c 100644
      ebitmap_set_bit(sattr, attr->value - 1, 1);
  
      struct hashtab_node *node;
-@@ -959,6 +1125,7 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
+@@ -854,6 +1022,7 @@ bool ksu_exists(struct policydb *db, const char *type)
+     return symtab_search(&db->p_types, type) != NULL;
+ }
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+ static void invalidate_original_types_locked(void)
+ {
+     WRITE_ONCE(ksu_original_types_policy, NULL);
+@@ -1221,6 +1390,23 @@ static void forget_original_types(struct policydb *db)
+     }
+     write_sequnlock_irqrestore(&ksu_original_types_lock, flags);
+ }
++#else
++bool ksu_set_original_types(struct policydb *db, struct policydb *orig_db, u32 policy_generation)
++{
++    return false;
++}
++
++bool ksu_advance_original_types(struct policydb *db, struct policydb *old_db, u32 old_policy_generation,
++                                u32 policy_generation)
++{
++    return false;
++}
++
++int ksu_type_is_original(struct policydb *db, u32 policy_generation, u32 type_value)
++{
++    return -1;
++}
++#endif
+ 
+ // Access vector rules
+ bool ksu_allow(struct policydb *db, const char *src, const char *tgt, const char *cls, const char *perm)
+@@ -1287,6 +1473,7 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
  
  // ======== sepolicy ========
  
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
  void ksu_destroy_sepolicy(struct selinux_policy *pol)
  {
-     policydb_destroy(&pol->policydb);
-@@ -1044,3 +1211,4 @@ out_free_data:
+     if (!pol)
+@@ -1375,3 +1562,4 @@ out_free_data:
  
      return ERR_PTR(ret);
  }
@@ -1134,7 +1196,7 @@ index 57b2b82..bb9e16f 100644
  #include <linux/mm.h>
  #endif
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index 83927fd..f4f04d7 100644
+index 4aa7e5b..d0d9d5c 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
 @@ -3,6 +3,8 @@
